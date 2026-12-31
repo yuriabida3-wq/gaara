@@ -21,6 +21,7 @@ interface StudioTabProps {
   onAccentChange: (a: AccentTheme) => void;
   onEpisodeGenerated: (ep: Episode) => void;
   onResetSample: () => void;
+  onLoadHelium: () => void;
   onOpenPreview: () => void;
 }
 
@@ -42,6 +43,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onAccentChange,
   onEpisodeGenerated,
   onResetSample,
+  onLoadHelium,
   onOpenPreview,
 }) => {
   const [notes, setNotes] = useState(STARTER_NOTES);
@@ -198,6 +200,13 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {loading ? 'Generating...' : 'Generate Episode'}
+            </button>
+            <button
+              type="button"
+              onClick={onLoadHelium}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-cyan-200 border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+            >
+              Helium vs Opus 5.5 (Short)
             </button>
             <button
               type="button"

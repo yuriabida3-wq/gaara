@@ -61,3 +61,17 @@ This document is the permanent project brain for **TechPulse Studio**. It record
 ## 9. v2 Broadcast Upgrade (Zero-Overlap + Faster Renders)
 - **Rigid Non-Overlapping CSS Grid:** Both `CinemaStage.tsx` and `pipeline/04_build_scene.mjs` lock Header, Short Hook (`9:16`), clipped Visual Stage (`overflow: hidden`), Chunked Captions (`4 words` on `9:16`, `7 words` on `16:9` synced to `timings.json`), and Shorts UI Safe Zone into separate grid rows so animations and camera dolly push-in can **never** overlap captions.
 - **Cloud Speed Optimizations:** `.cache/tts`, Google Fonts, and a pre-installed `hyperframes` binary are all cached across runs; `max-parallel: 10` with `--workers 2` utilizes GitHub Free concurrency nearly twice as fast; `preview` mode renders smooth `24fps draft`.
+
+## 10. v3 Pro Upgrade (All Phase 2/3 Power-Ups + Free Media Stack)
+- **Exact Word-Level Timestamps (`pipeline/02_audio.py`):**
+  1. When using `edge-tts`, native `WordBoundary` millisecond timestamps are captured automatically (zero extra CPU) and saved in `<hash>.words.json` sidecar cache files.
+  2. When using Gemini TTS, set workflow input `enable_whisper: true` (`ENABLE_WHISPER=1`) to run local `faster-whisper` (`base.en`, `int8` CPU) alignment into `timings.json`.
+  3. Punctuation-weighted fallback stays enabled so silence/smoke renders never fail.
+- **Bundled Royalty-Free Music Bed (`templates/music/bed.mp3`):** Generated via `scripts/gen_music_bed.py` (32s seamless 120 BPM dark-tech loop, ~375 KB, zero external copyrights). Automatically mixed under voice with FFmpeg `sidechaincompress` ducking (`MUSIC_VOLUME` default `0.15`).
+- **Expanded Free Media APIs (`pipeline/03_assets.mjs`):**
+  - **No API key required:** Local `episodes/<id>/assets/*`, **NASA Image & Video Library**, **Wikimedia Commons**, and **Openverse** (Creative Commons images).
+  - **Optional free keys (GitHub Secrets):** **Pixabay** (5,000 req/hr, photos + HD videos) and **Pexels** (200 req/hr · 20,000/mo, photos + HD videos).
+- **Beat-Synced Stage Renderer (`templates/_core/stage3d.js` v3):** Pure deterministic 120 BPM harmonic pulse rings, expanding scene-impact sonar ring, scrolling horizon telemetry ticks, and subtle diagonal anamorphic light sweep.
+- **Free GPU Hero Loop Script (`notebooks/kaggle_hero_loops.py`):** Ready-to-run Kaggle/Colab Blender script exporting transparent 6-second `.webm` loops to drop into `episodes/<id>/assets/`.
+- **Flagship Test Episode (`episodes/helium-vs-opus55/episode.json`):** Verified **58.2s** 10-scene Short comparing **Google Gemini Helium vs Claude Opus 5.5** across pricing, speed, benchmarks, caching discounts, hallucination caveats, and practical decision rules.
+

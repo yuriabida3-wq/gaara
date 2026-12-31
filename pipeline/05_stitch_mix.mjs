@@ -90,8 +90,13 @@ function main() {
 
   const preMusicAudio = path.join(outDir, `audio_pre_${aspectTag}.wav`);
   const finalAudio = path.join(outDir, `audio_master_${aspectTag}.wav`);
-  const musicBed = path.resolve(process.cwd(), 'templates/music/bed.mp3');
-  const hasMusic = fs.existsSync(musicBed);
+  const musicCandidates = [
+    path.resolve(process.cwd(), 'templates/music/bed.mp3'),
+    path.resolve(process.cwd(), 'templates/music/bed.wav'),
+  ];
+  const musicBed = musicCandidates.find((p) => fs.existsSync(p)) || '';
+  const hasMusic = Boolean(musicBed) && process.env.DISABLE_MUSIC !== '1';
+  const musicVol = Math.max(0.02, Math.min(0.45, Number(process.env.MUSIC_VOLUME || episode.music_volume || 0.15)));
 
   if (mixLabels.length > 1) {
     filterParts.push(
@@ -114,9 +119,9 @@ function main() {
     fs.copyFileSync(voiceMaster, preMusicAudio);
   }
 
-  // Optional background music ducking (if templates/music/bed.mp3 exists)
+  // Background music auto-ducking (royalty-free bed ships at templates/music/bed.mp3)
   if (hasMusic) {
-    console.log(`[stitch] Mixing optional background music with sidechaincompress: ${musicBed}`);
+    console.log(`[stitch] Mixing background music (${musicVol.toFixed(2)} vol, sidechaincompress): ${musicBed}`);
     runFfmpeg([
       '-y',
       '-i',
@@ -126,9 +131,9 @@ function main() {
       '-i',
       musicBed,
       '-filter_complex',
-      '[1:a]volume=0.16,aformat=sample_rates=48000:channel_layouts=stereo[bg];' +
+      `[1:a]volume=${musicVol.toFixed(3)},aformat=sample_rates=48000:channel_layouts=stereo[bg];` +
         '[0:a]asplit=2[voice][sc];' +
-        '[bg][sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=320[ducked];' +
+        '[bg][sc]sidechaincompress=threshold=0.035:ratio=7:attack=20:release=380[ducked];' +
         '[voice][ducked]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[master]',
       '-map',
       '[master]',

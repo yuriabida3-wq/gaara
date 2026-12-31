@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { SAMPLE_EPISODE } from './data/sampleEpisode.ts';
+import { HELIUM_VS_OPUS_EPISODE } from './data/heliumVsOpusEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, Episode } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -10,7 +11,7 @@ import { ExportTab } from './components/ExportTab.tsx';
 
 type TabKey = 'studio' | 'preview' | 'editor' | 'export';
 
-const STORAGE_KEY = 'techpulse_studio_episode_v1';
+const STORAGE_KEY = 'techpulse_studio_episode_v2';
 
 function loadInitialEpisode(): Episode {
   try {
@@ -24,13 +25,15 @@ function loadInitialEpisode(): Episode {
   } catch {
     // Ignore storage errors
   }
-  return SAMPLE_EPISODE;
+  return HELIUM_VS_OPUS_EPISODE;
 }
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('studio');
   const [episode, setEpisode] = useState<Episode>(loadInitialEpisode);
-  const [aspect, setAspect] = useState<AspectRatio>('16:9');
+  const [aspect, setAspect] = useState<AspectRatio>(() =>
+    loadInitialEpisode().format === 'short' ? '9:16' : '16:9'
+  );
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
 
   const accent: AccentTheme = episode.accent || 'cyan';
@@ -141,8 +144,18 @@ export default function App() {
             geminiConfigured={geminiConfigured}
             onAspectChange={setAspect}
             onAccentChange={handleAccentChange}
-            onEpisodeGenerated={(ep) => setEpisode(ep)}
-            onResetSample={() => setEpisode(SAMPLE_EPISODE)}
+            onEpisodeGenerated={(ep) => {
+              setEpisode(ep);
+              setAspect(ep.format === 'short' ? '9:16' : '16:9');
+            }}
+            onResetSample={() => {
+              setEpisode(SAMPLE_EPISODE);
+              setAspect('16:9');
+            }}
+            onLoadHelium={() => {
+              setEpisode(HELIUM_VS_OPUS_EPISODE);
+              setAspect('9:16');
+            }}
             onOpenPreview={() => setTab('preview')}
           />
         )}

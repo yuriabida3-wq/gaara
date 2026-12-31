@@ -171,8 +171,9 @@ def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: s
     return False
 
 
-def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") -> bool:
+def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") -> tuple[bool, list[dict]]:
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
+    words_out: list[dict] = []
     try:
         # Enforce installed edge-tts version check (>=7.4.3)
         import importlib.metadata
@@ -183,23 +184,86 @@ def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") 
                 f"[audio] WARNING: edge-tts {ver} < 7.4.3 (broken HTTP 403 Sec-MS-GEC v2). Upgrade!",
                 file=sys.stderr,
             )
-            return False
+            return False, []
     except Exception:
-        return False
+        return False, []
 
     try:
-        run(["edge-tts", "--voice", voice, "--text", text, "--write-media", str(tmp_mp3)])
+        import asyncio
+        import edge_tts
+
+        async def _run_edge():
+            comm = edge_tts.Communicate(text, voice, boundary="WordBoundary")
+            audio_buf = bytearray()
+            local_words: list[dict] = []
+            async for chunk in comm.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    audio_buf.extend(chunk["data"])
+                elif ctype == "WordBoundary":
+                    # edge-tts returns offset & duration in 100-nanosecond ticks
+                    w_start = float(chunk.get("offset", 0)) / 10_000_000.0
+                    w_dur = float(chunk.get("duration", 0)) / 10_000_000.0
+                    w_txt = str(chunk.get("text") or "").strip()
+                    if w_txt:
+                        local_words.append({
+                            "word": w_txt,
+                            "start": round(w_start, 3),
+                            "end": round(w_start + max(0.04, w_dur), 3),
+                        })
+            tmp_mp3.write_bytes(bytes(audio_buf))
+            return local_words
+
+        try:
+            words_out = asyncio.run(_run_edge())
+        except TypeError:
+            # Older 7.x edge-tts signature fallback (still valid >=7.4.3 without boundary kwarg)
+            run(["edge-tts", "--voice", voice, "--text", text, "--write-media", str(tmp_mp3)])
+            words_out = []
+
         # CRITICAL 0-byte / tiny MP3 guard
         if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 1500:
             print(f"[audio] edge-tts produced empty/tiny MP3 ({tmp_mp3.stat().st_size if tmp_mp3.exists() else 0} bytes)", file=sys.stderr)
-            return False
+            return False, []
         run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(out_wav)])
         tmp_mp3.unlink(missing_ok=True)
-        return out_wav.exists() and out_wav.stat().st_size > 2048
+        return (out_wav.exists() and out_wav.stat().st_size > 2048), words_out
     except Exception as exc:
         print(f"[audio] edge-tts fallback error: {exc}", file=sys.stderr)
         tmp_mp3.unlink(missing_ok=True)
-        return False
+        return False, []
+
+
+def align_whisper(wav_path: Path, scene_start: float, model_size: str = "base.en") -> list[dict]:
+    """Optional exact word-level timestamp alignment using faster-whisper on CPU."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        return []
+    try:
+        global _WHISPER_CACHE
+        if "_WHISPER_CACHE" not in globals():
+            _WHISPER_CACHE = WhisperModel(model_size, device="cpu", compute_type="int8")
+        segments, _ = _WHISPER_CACHE.transcribe(
+            str(wav_path),
+            word_timestamps=True,
+            vad_filter=True,
+            beam_size=1,
+        )
+        words = []
+        for seg in segments:
+            for w in (seg.words or []):
+                wt = (w.word or "").strip()
+                if wt:
+                    words.append({
+                        "word": wt,
+                        "start": round(scene_start + float(w.start), 3),
+                        "end": round(scene_start + float(w.end), 3),
+                    })
+        return words
+    except Exception as exc:
+        print(f"[audio] whisper alignment skipped: {exc}", file=sys.stderr)
+        return []
 
 
 def synth_kokoro(text: str, out_wav: Path) -> bool:
@@ -243,6 +307,8 @@ def main():
     parser.add_argument("--voice", default=os.environ.get("GEMINI_TTS_VOICE", "Fenrir"))
     parser.add_argument("--model", default=os.environ.get("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts"))
     parser.add_argument("--edge-fallback", action="store_true", default=True)
+    parser.add_argument("--whisper", action="store_true", default=os.environ.get("ENABLE_WHISPER", "0") == "1")
+    parser.add_argument("--whisper-model", default=os.environ.get("WHISPER_MODEL", "base.en"))
     args = parser.parse_args()
 
     episode = json.loads(Path(args.episode_json).read_text(encoding="utf-8"))
@@ -268,22 +334,39 @@ def main():
 
         cache_key = hashlib.sha256(f"{args.model}|{args.voice}|{style}|{text}".encode("utf-8")).hexdigest()[:20]
         cached_wav = cache_dir / f"{cache_key}.wav"
+        cached_words_file = cache_dir / f"{cache_key}.words.json"
         provider = "cache"
+        rel_words: list[dict] = []
 
         if not cached_wav.exists() or cached_wav.stat().st_size < 2048:
             if text and synth_gemini(text, style, cached_wav, args.model, args.voice):
                 provider = f"gemini:{args.model}"
-            elif text and args.edge_fallback and synth_edge_tts(text, cached_wav):
-                provider = "edge-tts"
+            elif text and args.edge_fallback:
+                ok_edge, rel_words = synth_edge_tts(text, cached_wav)
+                if ok_edge:
+                    provider = "edge-tts"
+                    if rel_words:
+                        cached_words_file.write_text(json.dumps(rel_words), encoding="utf-8")
+                elif text and synth_kokoro(text, cached_wav):
+                    provider = "kokoro-82m"
+                else:
+                    provider = "silence"
             elif text and synth_kokoro(text, cached_wav):
                 provider = "kokoro-82m"
             else:
                 provider = "silence"
+
+            if provider == "silence":
                 run([
                     "ffmpeg", "-y", "-f", "lavfi",
                     "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
                     str(cached_wav),
                 ])
+        elif cached_words_file.exists():
+            try:
+                rel_words = json.loads(cached_words_file.read_text(encoding="utf-8"))
+            except Exception:
+                rel_words = []
 
         raw_dur = ffprobe_duration(cached_wav)
         final_dur = max(min_dur, raw_dur + 0.18)
@@ -297,6 +380,37 @@ def main():
             str(norm_wav),
         ])
 
+        # Choose most accurate word timestamps available
+        timing_source = "weighted-estimate"
+        words: list[dict] = []
+        if rel_words:
+            words = [
+                {
+                    "word": w["word"],
+                    "start": round(cursor + float(w["start"]), 3),
+                    "end": round(cursor + float(w["end"]), 3),
+                }
+                for w in rel_words
+            ]
+            timing_source = "edge-word-boundary"
+        elif args.whisper and text and provider != "silence":
+            whisper_words = align_whisper(cached_wav, cursor, args.whisper_model)
+            if whisper_words:
+                words = whisper_words
+                timing_source = f"whisper:{args.whisper_model}"
+                rel_save = [
+                    {
+                        "word": w["word"],
+                        "start": round(max(0.0, w["start"] - cursor), 3),
+                        "end": round(max(0.0, w["end"] - cursor), 3),
+                    }
+                    for w in whisper_words
+                ]
+                cached_words_file.write_text(json.dumps(rel_save), encoding="utf-8")
+
+        if not words:
+            words = build_word_timings(text, cursor, min(raw_dur, final_dur))
+
         concat_list.append(norm_wav)
         timings.append({
             "index": idx,
@@ -306,13 +420,14 @@ def main():
             "sfx": scene.get("sfx", "whoosh"),
             "export_short": bool(scene.get("export_short", False)),
             "provider": provider,
+            "timing_source": timing_source,
             "start": round(cursor, 3),
             "duration": round(final_dur, 3),
             "speech_duration": round(min(raw_dur, final_dur), 3),
-            "words": build_word_timings(text, cursor, min(raw_dur, final_dur)),
+            "words": words,
         })
         cursor += final_dur
-        print(f"[audio] {idx+1:02d}/{len(episode['scenes'])} {sid}: {final_dur:.2f}s ({provider})")
+        print(f"[audio] {idx+1:02d}/{len(episode['scenes'])} {sid}: {final_dur:.2f}s ({provider}, {timing_source})")
 
     list_file = out_dir / "concat_audio.txt"
     list_file.write_text(
