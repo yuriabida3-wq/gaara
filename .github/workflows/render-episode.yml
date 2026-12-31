@@ -116,15 +116,20 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install FFmpeg & Fonts (Anton, DM Sans, JetBrains Mono)
+      - name: Install FFmpeg, Chromium system deps & Fonts (Anton, DM Sans, JetBrains Mono)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig curl
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fontconfig curl \
+            libnss3 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+            libpango-1.0-0 libcairo2
+          sudo apt-get install -y --no-install-recommends libasound2t64 || sudo apt-get install -y --no-install-recommends libasound2 || true
           mkdir -p ~/.local/share/fonts
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf" -o ~/.local/share/fonts/Anton-Regular.ttf
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz,wght%5D.ttf" -o ~/.local/share/fonts/DMSans.ttf
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o ~/.local/share/fonts/JetBrainsMono.ttf
-          fc-cache -f
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf" -o ~/.local/share/fonts/Anton-Regular.ttf || echo "warn: Anton font download failed"
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf" -o ~/.local/share/fonts/DMSans.ttf || echo "warn: DM Sans font download failed"
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o ~/.local/share/fonts/JetBrainsMono.ttf || echo "warn: JetBrains Mono font download failed"
+          fc-cache -f || true
 
       - name: Download audio master timings
         uses: actions/download-artifact@v4
@@ -149,20 +154,24 @@ jobs:
             ~/.npm
             ~/.cache/ms-playwright
             ~/.cache/hyperframes
-          key: hyperframes-browser-${{ runner.os }}-v1
+          key: hyperframes-browser-${{ runner.os }}-v2
 
       - name: Render scene chunk via HyperFrames
+        env:
+          HYPERFRAMES_NO_ORPHAN_CLEANUP: "1"
         run: |
           ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
           FPS=$([ "${{ inputs.mode }}" = "preview" ] && echo "15" || echo "30")
-          CRF=$([ "${{ inputs.mode }}" = "preview" ] && echo "28" || echo "18")
+          QUALITY=$([ "${{ inputs.mode }}" = "preview" ] && echo "draft" || echo "high")
           mkdir -p "out/chunks_${ASPECT_TAG}"
-          OUT_MP4="out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
-          npx --yes @heygen/hyperframes render \
-            "out/scene_${ASPECT_TAG}" \
-            --output "$OUT_MP4" \
+          OUT_FILE="$GITHUB_WORKSPACE/out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
+          npx --yes hyperframes doctor || true
+          npx --yes hyperframes render \
+            --composition "out/scene_${ASPECT_TAG}/index.html" \
+            --output "$OUT_FILE" \
             --fps "$FPS" \
-            --crf "$CRF"
+            --quality "$QUALITY" \
+            --format mp4
 
       - name: Upload temporary chunk (1-day retention)
         uses: actions/upload-artifact@v4
