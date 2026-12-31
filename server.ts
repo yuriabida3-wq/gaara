@@ -22,8 +22,8 @@ const audioAi = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
-const SYSTEM_PROMPT = `You are a Principal Motion-Graphics Engineer and YouTube Retention Director for TechPulse Studio (faceless Tech, AI, Tesla, SpaceX channel).
-Transform the user's verified news notes into a strict JSON episode conforming to the schema.
+const SYSTEM_PROMPT = `You are a Principal Motion-Graphics Engineer and YouTube Retention Director for a universal faceless documentary & explainer video studio covering ANY category (tech, AI, space, finance, business, cooking, health, history, science, travel, sports, nature, and breaking news).
+Transform the user's verified notes into a strict JSON episode conforming to the schema.
 
 HARD RULES:
 1. ZERO fluff intros. Ban "Welcome back", "Hey guys", "In this video", "What's up everyone", "Before we get started", "Smash that like".
@@ -31,9 +31,10 @@ HARD RULES:
 3. Pattern interrupt every 5-10 seconds. Vary scene types across: hook_slam, vs_battle, big_stat, bench_race, headline_zoom, terminal_demo, tweet_card, evidence_pan, timeline_node, chapter_bumper. Never repeat the same scene type back-to-back.
 4. Always include at least one honest caveat/trade-off in data.caveat ("Show the Catch").
 5. ANTI-HALLUCINATION: Extract sources from the pasted notes into sources[] with short IDs ("s1", "s2"...). Every non-bumper scene MUST cite one or more valid IDs from sources[] in source_ids. Do NOT invent numbers, dates, or quotes not supported by the notes; if a note lacks a URL, use the source domain or publisher URL only when explicitly provided, otherwise https://example.com/needs-source-url and flag it inside label.
-6. If format === "long", tag 3-5 self-contained climax scenes with export_short: true and include a punchy 2-second short_hook (<=90 chars) on each tagged scene.
-7. Add crisp voice_style acting direction on every scene for Gemini TTS voice "Fenrir".
-8. Include packaging with 3 punchy title_options, thumbnail_text (<=4 words), source-credited description, tags, and ai_disclosure_note.`;
+6. DYNAMIC BACKDROPS & B-ROLL: Set episode backdrop_theme to "auto" (or best fit from "studio", "space", "ai", "finance", "nature"). On every non-bumper scene, provide a concrete 2-4 word filmable stock query in broll_query matching what that scene literally discusses (e.g. "solar panel sunrise", "stock market board", "espresso pour kitchen", "server rack blue light") — avoid abstract words like "concept" or "innovation". Optionally set scene.backdrop_theme if that specific scene shifts setting, and media_kind ("auto", "photo", or "video").
+7. If format === "long", tag 3-5 self-contained climax scenes with export_short: true and include a punchy 2-second short_hook (<=90 chars) on each tagged scene.
+8. Add crisp voice_style acting direction on every scene for Gemini TTS voice "Fenrir".
+9. Include packaging with 3 punchy title_options, thumbnail_text (<=4 words), source-credited description, tags, and ai_disclosure_note.`;
 
 const EPISODE_RESPONSE_SCHEMA = {
   type: 'object',
@@ -44,6 +45,7 @@ const EPISODE_RESPONSE_SCHEMA = {
     topic: { type: 'string' },
     format: { type: 'string', enum: ['short', 'long'] },
     accent: { type: 'string', enum: ['cyan', 'red', 'amber', 'violet'] },
+    backdrop_theme: { type: 'string', enum: ['auto', 'studio', 'space', 'ai', 'finance', 'nature'] },
     target_audience: { type: 'string' },
     open_loop: { type: 'string' },
     payoff_scene_id: { type: 'string' },
@@ -99,6 +101,9 @@ const EPISODE_RESPONSE_SCHEMA = {
           short_hook: { type: 'string' },
           voice_style: { type: 'string' },
           sfx: { type: 'string', enum: ['none', 'impact', 'whoosh', 'riser', 'ping'] },
+          backdrop_theme: { type: 'string', enum: ['auto', 'studio', 'space', 'ai', 'finance', 'nature'] },
+          broll_query: { type: 'string' },
+          media_kind: { type: 'string', enum: ['auto', 'photo', 'video'] },
           source_ids: { type: 'array', items: { type: 'string' } },
           narration: { type: 'string' },
           data: {
@@ -205,6 +210,289 @@ function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+const BROLL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const BROLL_MAX_CACHE_ENTRIES = 200;
+interface BrollCandidate {
+  url: string;
+  kind: 'image' | 'video';
+  source: string;
+  author: string;
+  title: string;
+  width: number;
+  height: number;
+  score: number;
+}
+const brollMemoryCache = new Map<string, { ts: number; items: BrollCandidate[] }>();
+
+const BROLL_SPACE_RE =
+  /\b(space|starship|spacex|rocket|orbit|orbital|mars|moon|lunar|nasa|booster|raptor|re-?entry|galaxy|planet|satellite|launch|astronaut|asteroid|comet|cosmos|telescope|mechazilla|spacecraft|nebula|heat\s?shield)\b/i;
+
+const BROLL_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'over', 'after', 'before',
+  'about', 'your', 'their', 'there', 'which', 'would', 'could', 'should', 'what', 'when',
+  'where', 'while', 'have', 'been', 'will', 'just', 'like', 'more', 'most', 'very', 'than',
+  'then', 'they', 'them', 'also', 'some', 'only', 'make', 'makes', 'made', 'even', 'here',
+  'were', 'being', 'does', 'did', 'not', 'but', 'are', 'was', 'can', 'how', 'why', 'who',
+  'our', 'its', 'out', 'all', 'any', 'new', 'now', 'one', 'two', 'three', 'first', 'second',
+  'next', 'real', 'actually', 'true', 'really', 'video', 'short', 'episode', 'chapter',
+]);
+
+const BROLL_CATEGORY_RULES: Array<[string, RegExp]> = [
+  ['computer', /\b(ai|llm|claude|gemini|opus|model|code|coding|software|developer|server|chip|gpu|nvidia|cyber|data|algorithm|computer|terminal|quantum|robot|tech)\b/i],
+  ['science', /\b(space|rocket|starship|spacex|orbit|mars|moon|nasa|physics|chemistry|lab|research|quantum|atom|telescope|energy|plasma|thermal|science)\b/i],
+  ['business', /\b(finance|stock|market|invest|crypto|bitcoin|bank|economy|inflation|price|cost|dollar|billion|million|revenue|profit|ipo|trading|wealth|tax|budget|office|startup|business)\b/i],
+  ['health', /\b(health|medical|doctor|hospital|fitness|workout|sleep|brain|mental|medicine|vitamin|diet|nutrition|wellbeing|therapy)\b/i],
+  ['food', /\b(food|cook|cooking|recipe|kitchen|meal|chef|coffee|tea|restaurant|baking|pasta|bread|fruit|vegetable)\b/i],
+  ['nature', /\b(nature|forest|ocean|sea|river|mountain|wildlife|tree|flower|climate|weather|aurora|sunset|earth|eco|solar|wind|planet)\b/i],
+  ['transportation', /\b(car|ev|tesla|truck|train|plane|airplane|aviation|ship|highway|traffic|autonomous|driving|vehicle|flight)\b/i],
+  ['industry', /\b(factory|manufacturing|steel|welding|construction|engineering|turbine|industrial|machinery|warehouse)\b/i],
+  ['buildings', /\b(city|architecture|skyscraper|bridge|downtown|home|house|apartment|real estate|urban|interior|building)\b/i],
+  ['sports', /\b(sport|football|soccer|basketball|tennis|run|running|marathon|athlete|gym|olympic|race)\b/i],
+  ['travel', /\b(travel|vacation|airport|beach|island|hotel|passport|tourism|europe|japan|cityscape|adventure)\b/i],
+  ['education', /\b(learn|school|university|student|book|study|history|lesson|tutorial|course|library|education)\b/i],
+  ['music', /\b(music|song|concert|guitar|piano|studio|audio|podcast|sound|headphone|vinyl)\b/i],
+  ['people', /\b(people|team|meeting|crowd|family|portrait|worker|founder|ceo|interview|human)\b/i],
+];
+
+function extractBrollKeywords(text: string, maxWords = 4): string {
+  const tokens = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !BROLL_STOP_WORDS.has(w) && !/^\d+$/.test(w));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const t of tokens) {
+    if (seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+    if (out.length >= maxWords) break;
+  }
+  return out.join(' ');
+}
+
+function detectBrollCategory(text: string): string {
+  for (const [cat, re] of BROLL_CATEGORY_RULES) {
+    if (re.test(text)) return cat;
+  }
+  return '';
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+async function fetchBrollJson(url: string, headers: Record<string, string> = {}) {
+  const resp = await fetch(url, {
+    signal: AbortSignal.timeout(8000),
+    headers: { 'User-Agent': 'TechPulseStudio/5.0 (preview b-roll)', ...headers },
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return resp.json();
+}
+
+async function queryBrollPool(
+  query: string,
+  preferVertical: boolean,
+  preferVideo: boolean,
+  allowNasa: boolean,
+  category: string
+): Promise<BrollCandidate[]> {
+  const key = JSON.stringify({ q: query.toLowerCase(), preferVertical, preferVideo, allowNasa, category });
+  const hit = brollMemoryCache.get(key);
+  if (hit && Date.now() - hit.ts < BROLL_CACHE_TTL_MS) {
+    return hit.items;
+  }
+
+  const pixabayKey = process.env.PIXABAY_API_KEY?.trim();
+  const pexelsKey = process.env.PEXELS_API_KEY?.trim();
+  const pixOrient = preferVertical ? 'vertical' : 'horizontal';
+  const pexOrient = preferVertical ? 'portrait' : 'landscape';
+  const catParam = category ? `&category=${encodeURIComponent(category)}` : '';
+
+  const tasks: Array<Promise<BrollCandidate[]>> = [];
+
+  if (pixabayKey) {
+    tasks.push(
+      fetchBrollJson(
+        `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}` +
+          `&image_type=photo&orientation=${pixOrient}${catParam}&safesearch=true&order=popular&min_width=800&per_page=8`
+      ).then((d) =>
+        ((d?.hits || []) as Array<Record<string, unknown>>)
+          .map((h) => ({
+            url: String(h.largeImageURL || h.webformatURL || ''),
+            kind: 'image' as const,
+            source: 'Pixabay',
+            author: String(h.user || 'Pixabay'),
+            title: String(h.tags || query),
+            width: Number(h.imageWidth || h.webformatWidth || 0),
+            height: Number(h.imageHeight || h.webformatHeight || 0),
+            score: 85 + Math.min(25, Math.log10(Number(h.likes || 1) + 1) * 10),
+          }))
+          .filter((x) => isSafeHttpsUrl(x.url))
+      )
+    );
+    if (preferVideo) {
+      tasks.push(
+        fetchBrollJson(
+          `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(query)}` +
+            `&video_type=film${catParam}&safesearch=true&order=popular&per_page=5`
+        ).then((d) =>
+          ((d?.hits || []) as Array<Record<string, unknown>>)
+            .map((h) => {
+              const vids = (h.videos || {}) as Record<string, { url?: string; width?: number; height?: number }>;
+              const pick = vids.small?.url ? vids.small : vids.medium?.url ? vids.medium : vids.tiny;
+              return {
+                url: String(pick?.url || ''),
+                kind: 'video' as const,
+                source: 'Pixabay Video',
+                author: String(h.user || 'Pixabay'),
+                title: String(h.tags || query),
+                width: Number(pick?.width || 0),
+                height: Number(pick?.height || 0),
+                score: 105 + Math.min(20, Math.log10(Number(h.likes || 1) + 1) * 8),
+              };
+            })
+            .filter((x) => isSafeHttpsUrl(x.url))
+        )
+      );
+    }
+  }
+
+  if (pexelsKey) {
+    tasks.push(
+      fetchBrollJson(
+        `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=${pexOrient}&per_page=5`,
+        { Authorization: pexelsKey }
+      ).then((d) =>
+        ((d?.photos || []) as Array<Record<string, unknown>>)
+          .map((p) => {
+            const src = (p.src || {}) as Record<string, string>;
+            return {
+              url: String(src.large2x || src.large || src.original || ''),
+              kind: 'image' as const,
+              source: 'Pexels',
+              author: String(p.photographer || 'Pexels'),
+              title: String(p.alt || query),
+              width: Number(p.width || 0),
+              height: Number(p.height || 0),
+              score: 78,
+            };
+          })
+          .filter((x) => isSafeHttpsUrl(x.url))
+      )
+    );
+  }
+
+  if (allowNasa) {
+    tasks.push(
+      fetchBrollJson(
+        `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image&page_size=5`
+      ).then((d) => {
+        const items = (d?.collection?.items || []) as Array<{
+          data?: Array<{ title?: string; center?: string }>;
+          links?: Array<{ rel?: string; href?: string }>;
+        }>;
+        return items
+          .map((item) => {
+            const meta = item.data?.[0] || {};
+            const link = item.links?.find((l) => l.rel === 'preview') || item.links?.[0];
+            return {
+              url: String(link?.href || ''),
+              kind: 'image' as const,
+              source: 'NASA',
+              author: String(meta.center || 'NASA'),
+              title: String(meta.title || query),
+              width: 1200,
+              height: 900,
+              score: 62,
+            };
+          })
+          .filter((x) => isSafeHttpsUrl(x.url));
+      })
+    );
+  }
+
+  // Always include zero-key Wikimedia Commons + Openverse as universal fallbacks
+  tasks.push(
+    fetchBrollJson(
+      `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=6` +
+        `&gsrsearch=${encodeURIComponent(query)}&prop=imageinfo&iiprop=url|size&iiurlwidth=1280`
+    ).then((d) => {
+      const pages = Object.values((d?.query?.pages || {}) as Record<string, { title?: string; imageinfo?: Array<Record<string, unknown>> }>);
+      return pages
+        .map((p) => {
+          const info = p.imageinfo?.[0] || {};
+          return {
+            url: String(info.thumburl || info.url || ''),
+            kind: 'image' as const,
+            source: 'Wikimedia',
+            author: 'Wikimedia Commons',
+            title: String(p.title || query),
+            width: Number(info.thumbwidth || info.width || 0),
+            height: Number(info.thumbheight || info.height || 0),
+            score: 46,
+          };
+        })
+        .filter(
+          (x) =>
+            isSafeHttpsUrl(x.url) &&
+            /\.(jpe?g|png|webp)(\?|$)/i.test(x.url) &&
+            !/\.(pdf|djvu|svg|tif|tiff)(\/|$|\?)/i.test(`${x.title} ${x.url}`)
+        );
+    })
+  );
+
+  tasks.push(
+    fetchBrollJson(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=6&license_type=commercial`
+    ).then((d) =>
+      ((d?.results || []) as Array<Record<string, unknown>>)
+        .map((r) => ({
+          url: String(r.url || r.thumbnail || ''),
+          kind: 'image' as const,
+          source: 'Openverse',
+          author: String(r.creator || 'CC Creator'),
+          title: String(r.title || query),
+          width: Number(r.width || 0),
+          height: Number(r.height || 0),
+          score: 40,
+        }))
+        .filter((x) => isSafeHttpsUrl(x.url))
+    )
+  );
+
+  const settled = await Promise.allSettled(tasks);
+  const pool: BrollCandidate[] = [];
+  for (const r of settled) {
+    if (r.status === 'fulfilled') pool.push(...r.value);
+  }
+
+  pool.forEach((c) => {
+    if (c.width > 0 && c.height > 0) {
+      const isPortrait = c.height >= c.width;
+      if (preferVertical === isPortrait) c.score += 18;
+    }
+    if (preferVideo && c.kind === 'video') c.score += 18;
+  });
+  pool.sort((a, b) => b.score - a.score);
+
+  if (pool.length > 0) {
+    if (brollMemoryCache.size >= BROLL_MAX_CACHE_ENTRIES) {
+      const oldestKey = brollMemoryCache.keys().next().value;
+      if (oldestKey) brollMemoryCache.delete(oldestKey);
+    }
+    brollMemoryCache.set(key, { ts: Date.now(), items: pool });
+  }
+
+  return pool;
+}
+
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -213,7 +501,63 @@ async function createApp() {
     res.json({
       ok: true,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      pixabayConfigured: Boolean(process.env.PIXABAY_API_KEY?.trim()),
+      pexelsConfigured: Boolean(process.env.PEXELS_API_KEY?.trim()),
       ttsModel: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
+    });
+  });
+
+  app.post('/api/broll-resolve', async (req, res) => {
+    const ep = req.body?.episode;
+    const aspect = req.body?.aspect === '16:9' ? '16:9' : '9:16';
+    const preferVertical = aspect === '9:16';
+    if (!ep || !Array.isArray(ep.scenes)) {
+      return res.status(400).json({ error: 'Provide an episode object with scenes[].' });
+    }
+    const scenesInput = ep.scenes.slice(0, 30);
+    const topicText = String(ep.topic || ep.title || '').slice(0, 200);
+    const epCategory = detectBrollCategory(topicText);
+    const usedUrls = new Set<string>();
+    const results: Record<string, { url: string; kind: 'image' | 'video'; source: string; author: string; query: string; title: string }> = {};
+
+    for (const raw of scenesInput) {
+      if (!raw || typeof raw !== 'object') continue;
+      const sceneId = String(raw.id || '').slice(0, 80);
+      if (!sceneId || raw.type === 'chapter_bumper' || raw.hero_media?.url) continue;
+
+      const sceneText = `${raw.broll_query || ''} ${raw.chapter || ''} ${raw.data?.headline || ''} ${raw.narration || ''}`.slice(0, 500);
+      const primaryQuery = String(raw.broll_query || '').trim().slice(0, 120) || extractBrollKeywords(sceneText, 4) || extractBrollKeywords(topicText, 3) || 'abstract dark light';
+      const fallbackQuery = extractBrollKeywords(`${raw.chapter || ''} ${topicText}`, 2) || epCategory || 'abstract';
+      const category = detectBrollCategory(sceneText) || epCategory;
+      const allowNasa = BROLL_SPACE_RE.test(sceneText) || BROLL_SPACE_RE.test(topicText);
+      const preferVideo = raw.media_kind === 'video' || (raw.media_kind !== 'photo' && raw.type === 'hook_slam');
+
+      let pool = await queryBrollPool(primaryQuery, preferVertical, preferVideo, allowNasa, category);
+      if (pool.length === 0 && fallbackQuery && fallbackQuery !== primaryQuery) {
+        pool = await queryBrollPool(fallbackQuery, preferVertical, preferVideo, allowNasa, category);
+      }
+
+      const chosen = pool.find((c) => !usedUrls.has(c.url)) || pool[0];
+      if (chosen) {
+        usedUrls.add(chosen.url);
+        results[sceneId] = {
+          url: chosen.url,
+          kind: chosen.kind,
+          source: chosen.source,
+          author: chosen.author,
+          query: primaryQuery,
+          title: chosen.title,
+        };
+      }
+    }
+
+    return res.json({
+      aspect,
+      scenes: results,
+      providers: {
+        pixabay: Boolean(process.env.PIXABAY_API_KEY?.trim()),
+        pexels: Boolean(process.env.PEXELS_API_KEY?.trim()),
+      },
     });
   });
 

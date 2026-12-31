@@ -1,4 +1,13 @@
 export type AccentTheme = 'cyan' | 'red' | 'amber' | 'violet';
+export type BackdropTheme = 'auto' | 'studio' | 'space' | 'ai' | 'finance' | 'nature';
+export type SceneMediaKind = 'auto' | 'photo' | 'video';
+export type Model3DType =
+  | 'none'
+  | 'starship_full'
+  | 'raptor_cluster'
+  | 'starship_reentry'
+  | 'booster_catch'
+  | 'ai_core';
 export type EpisodeFormat = 'short' | 'long';
 export type AspectRatio = '16:9' | '9:16';
 
@@ -126,6 +135,10 @@ export interface EpisodeScene {
   source_ids: string[];
   narration: string;
   hero_media?: HeroMedia;
+  model_3d?: Model3DType;
+  broll_query?: string;
+  backdrop_theme?: BackdropTheme;
+  media_kind?: SceneMediaKind;
   data: SceneData;
 }
 
@@ -144,6 +157,7 @@ export interface Episode {
   topic: string;
   format: EpisodeFormat;
   accent: AccentTheme;
+  backdrop_theme?: BackdropTheme;
   is_demo?: boolean;
   target_audience?: string;
   open_loop?: string;

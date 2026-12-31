@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from 'lucide-react';
 import {
   SCENE_TYPE_LABELS,
+  type BackdropTheme,
   type Episode,
   type EpisodeScene,
+  type Model3DType,
+  type SceneMediaKind,
   type SceneType,
   type SfxCue,
   type SourceItem,
@@ -16,6 +19,22 @@ interface EditorTabProps {
 
 const SCENE_TYPES = Object.keys(SCENE_TYPE_LABELS) as SceneType[];
 const SFX_OPTIONS: SfxCue[] = ['none', 'impact', 'whoosh', 'riser', 'ping'];
+const BACKDROP_OPTIONS: Array<{ value: BackdropTheme; label: string }> = [
+  { value: 'auto', label: 'Auto (Match Script)' },
+  { value: 'studio', label: 'Studio Dark' },
+  { value: 'space', label: 'Orbital Space' },
+  { value: 'ai', label: 'AI Neural' },
+  { value: 'finance', label: 'Finance Markets' },
+  { value: 'nature', label: 'Nature & Health' },
+];
+const MODEL_3D_OPTIONS: Array<{ value: Model3DType; label: string }> = [
+  { value: 'none', label: 'None (Full-width layout)' },
+  { value: 'starship_full', label: 'Starship V3 Full Stack' },
+  { value: 'raptor_cluster', label: '33 Raptor 3 Engine Cluster' },
+  { value: 'starship_reentry', label: 'Belly-Flop Re-entry Plasma' },
+  { value: 'booster_catch', label: 'Mechazilla Tower Catch' },
+  { value: 'ai_core', label: 'AI Neural Compute Core' },
+];
 
 export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -157,27 +176,47 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a101d] border border-white/10">
-          <button
-            onClick={() => setRawMode(false)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              !rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Visual Editor
-          </button>
-          <button
-            onClick={() => {
-              setRawJson(JSON.stringify(episode, null, 2));
-              setJsonErr(null);
-              setRawMode(true);
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Raw JSON
-          </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 rounded-lg bg-[#0a101d] border border-white/10 px-2.5 py-1.5">
+            <span className="text-xs text-slate-400 whitespace-nowrap">Backdrop</span>
+            <select
+              value={episode.backdrop_theme || 'auto'}
+              onChange={(e) =>
+                onChange({ ...episode, backdrop_theme: e.target.value as BackdropTheme })
+              }
+              className="bg-transparent text-xs font-medium text-white focus:outline-none"
+              aria-label="Episode backdrop theme"
+            >
+              {BACKDROP_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-[#0a101d] text-white">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a101d] border border-white/10">
+            <button
+              onClick={() => setRawMode(false)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                !rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Visual Editor
+            </button>
+            <button
+              onClick={() => {
+                setRawJson(JSON.stringify(episode, null, 2));
+                setJsonErr(null);
+                setRawMode(true);
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+                rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Raw JSON
+            </button>
+          </div>
         </div>
       </div>
 
@@ -494,6 +533,81 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
                         />
                       </label>
                     </div>
+                  </div>
+                </div>
+
+                {/* 3D CAD Viewport, Per-Scene Backdrop & Auto B-Roll Query */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      3D CAD Viewport (dedicated non-overlapping bay)
+                    </label>
+                    <select
+                      value={active.model_3d || 'none'}
+                      onChange={(e) => {
+                        const val = e.target.value as Model3DType;
+                        updateScene(safeIdx, { model_3d: val === 'none' ? undefined : val });
+                      }}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                    >
+                      {MODEL_3D_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Scene backdrop override
+                    </label>
+                    <select
+                      value={active.backdrop_theme || ''}
+                      onChange={(e) => {
+                        const val = e.target.value as BackdropTheme | '';
+                        updateScene(safeIdx, { backdrop_theme: val === '' ? undefined : val });
+                      }}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                    >
+                      <option value="">Inherit episode setting</option>
+                      {BACKDROP_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Auto B-roll search query (Pixabay / Pexels / Wikimedia / Openverse)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={active.broll_query || ''}
+                      onChange={(e) =>
+                        updateScene(safeIdx, { broll_query: e.target.value || undefined })
+                      }
+                      placeholder="e.g. solar panel sunrise, coffee pour, stock chart"
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">B-roll media type</label>
+                    <select
+                      value={active.media_kind || 'auto'}
+                      onChange={(e) =>
+                        updateScene(safeIdx, { media_kind: e.target.value as SceneMediaKind })
+                      }
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="photo">Photo</option>
+                      <option value="video">Video loop</option>
+                    </select>
                   </div>
                 </div>
 

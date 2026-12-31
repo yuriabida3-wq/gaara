@@ -22,6 +22,10 @@
     "topic": { "type": "string", "minLength": 3, "maxLength": 80 },
     "format": { "type": "string", "enum": ["short", "long"] },
     "accent": { "type": "string", "enum": ["cyan", "red", "amber", "violet"] },
+    "backdrop_theme": {
+      "type": "string",
+      "enum": ["auto", "studio", "space", "ai", "finance", "nature"]
+    },
     "is_demo": { "type": "boolean" },
     "target_audience": { "type": "string" },
     "open_loop": { "type": "string" },
@@ -113,6 +117,16 @@
               "alt": { "type": "string" }
             }
           },
+          "model_3d": {
+            "type": "string",
+            "enum": ["none", "starship_full", "raptor_cluster", "starship_reentry", "booster_catch", "ai_core"]
+          },
+          "broll_query": { "type": "string", "maxLength": 120 },
+          "backdrop_theme": {
+            "type": "string",
+            "enum": ["auto", "studio", "space", "ai", "finance", "nature"]
+          },
+          "media_kind": { "type": "string", "enum": ["auto", "photo", "video"] },
           "data": {
             "type": "object",
             "required": ["headline"],

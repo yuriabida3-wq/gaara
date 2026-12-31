@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { SAMPLE_EPISODE } from './data/sampleEpisode.ts';
 import { HELIUM_VS_OPUS_EPISODE } from './data/heliumVsOpusEpisode.ts';
+import { STARSHIP_EPISODE } from './data/starshipEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, Episode } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -11,7 +12,7 @@ import { ExportTab } from './components/ExportTab.tsx';
 
 type TabKey = 'studio' | 'preview' | 'editor' | 'export';
 
-const STORAGE_KEY = 'techpulse_studio_episode_v2';
+const STORAGE_KEY = 'techpulse_studio_episode_v3';
 
 function loadInitialEpisode(): Episode {
   try {
@@ -25,7 +26,7 @@ function loadInitialEpisode(): Episode {
   } catch {
     // Ignore storage errors
   }
-  return HELIUM_VS_OPUS_EPISODE;
+  return STARSHIP_EPISODE;
 }
 
 export default function App() {
@@ -154,6 +155,10 @@ export default function App() {
             }}
             onLoadHelium={() => {
               setEpisode(HELIUM_VS_OPUS_EPISODE);
+              setAspect('9:16');
+            }}
+            onLoadStarship={() => {
+              setEpisode(STARSHIP_EPISODE);
               setAspect('9:16');
             }}
             onOpenPreview={() => setTab('preview')}

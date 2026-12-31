@@ -6,7 +6,7 @@ on:
       episode_id:
         description: 'Episode folder name under episodes/'
         required: true
-        default: 'helium-vs-opus55'
+        default: 'starship-reusable'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -26,6 +26,14 @@ on:
         description: 'Exact Gemini TTS word timestamps via faster-whisper (slower prepare)'
         type: boolean
         default: false
+      media_mode:
+        description: 'B-roll media mode (photo is fastest; auto uses looping video on hook; video prefers clips)'
+        type: choice
+        options:
+          - photo
+          - auto
+          - video
+        default: 'photo'
       music_volume:
         description: 'Ducked background music level (0.02 to 0.45)'
         required: false
@@ -80,15 +88,36 @@ jobs:
       - name: Validate episode schema, sources & retention rules
         run: node pipeline/01_validate.mjs "episodes/${{ inputs.episode_id }}/episode.json"
 
-      - name: Gather free legal media (NASA, Wikimedia, Openverse, optional Pixabay/Pexels)
+      - name: Cache stock media search responses (24h Pixabay ToS reuse)
+        uses: actions/cache@v4
+        with:
+          path: .cache/media
+          key: media-${{ inputs.episode_id }}-${{ hashFiles(format('episodes/{0}/episode.json', inputs.episode_id)) }}
+          restore-keys: |
+            media-${{ inputs.episode_id }}-
+            media-
+
+      - name: Gather & download best free B-roll media (Pixabay priority, Pexels, conditional NASA, Wikimedia, Openverse)
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: |
+          ASPECT_ARG=$([ "${{ inputs.aspect }}" = "16:9" ] && echo "16:9" || echo "9:16")
           node pipeline/03_assets.mjs \
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --out "out/assets" \
-            --limit 3 || true
+            --aspect "$ASPECT_ARG" \
+            --media-mode "${{ inputs.media_mode || 'photo' }}" \
+            --cache ".cache/media" \
+            --limit 5 || true
+
+      - name: Upload downloaded B-roll assets (1-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ inputs.episode_id }}
+          path: out/assets
+          retention-days: 1
+          if-no-files-found: ignore
 
       - name: Generate continuous voice master + exact word timings + procedural SFX
         env:
@@ -169,6 +198,13 @@ jobs:
           name: audio-${{ inputs.episode_id }}
           path: out/audio
 
+      - name: Download best B-roll photos
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: assets-${{ inputs.episode_id }}
+          path: out/assets
+
       - name: Compile standalone HyperFrames scene HTML
         run: |
           ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
@@ -177,6 +213,7 @@ jobs:
             --scene "${{ matrix.scene.id }}" \
             --aspect "${{ matrix.aspect }}" \
             --timings "out/audio/timings.json" \
+            --assets "out/assets" \
             --out "out/scene_${ASPECT_TAG}"
 
       - name: Cache HyperFrames CLI & Playwright Chromium

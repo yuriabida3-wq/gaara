@@ -22,6 +22,7 @@ interface StudioTabProps {
   onEpisodeGenerated: (ep: Episode) => void;
   onResetSample: () => void;
   onLoadHelium: () => void;
+  onLoadStarship: () => void;
   onOpenPreview: () => void;
 }
 
@@ -44,6 +45,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onEpisodeGenerated,
   onResetSample,
   onLoadHelium,
+  onLoadStarship,
   onOpenPreview,
 }) => {
   const [notes, setNotes] = useState(STARTER_NOTES);
@@ -203,17 +205,24 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             </button>
             <button
               type="button"
+              onClick={onLoadStarship}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-amber-200 border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+            >
+              Starship 3D (Short)
+            </button>
+            <button
+              type="button"
               onClick={onLoadHelium}
               className="px-4 py-2.5 rounded-lg text-sm font-medium text-cyan-200 border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
             >
-              Helium vs Opus 5.5 (Short)
+              Helium vs Opus 5.5
             </button>
             <button
               type="button"
               onClick={onResetSample}
               className="px-4 py-2.5 rounded-lg text-sm font-medium text-slate-300 border border-white/12 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Load Sample Episode
+              Sample Episode
             </button>
           </div>
         </form>

@@ -1,19 +1,95 @@
 #!/usr/bin/env node
 /**
- * TechPulse Studio — Pipeline 03: Free, Legal Tech & Space Media Helper (v3)
- * Collects supporting photos, looping videos, and license metadata in licenses.json:
+ * TechPulse Studio — Pipeline 03: Universal Media & Video B-Roll Engine (v5)
+ * Matches script-aware photos AND optional looping video clips per scene across ANY category
+ * (tech, AI, space, finance, cooking, health, history, science, travel, sports, nature, etc.).
+ *
+ * Open-source patterns applied:
+ *   - MoneyPrinterTurbo / ShortGPT: concrete noun extraction + semantic fallback query + dedup
+ *   - Pixabay API ToS: official 20-category mapping + 24h disk cache (.cache/media/)
+ *   - Space-only gating for NASA so non-space videos never receive rocket imagery
+ *
+ * Source priority:
  *   1. Local screenshots & clips inside episodes/<id>/assets/* (zero key)
- *   2. NASA Image and Video Library API (zero key, public domain)
- *   3. Wikimedia Commons API (zero key, author + license URL)
- *   4. Openverse API (zero key anonymous tier, Creative Commons images)
- *   5. Pixabay API — photos & HD videos (optional free PIXABAY_API_KEY, 5,000 req/hr)
- *   6. Pexels API — photos & HD videos (optional free PEXELS_API_KEY, 200 req/hr, 20k/mo)
+ *   2. Pixabay API — photos & videos (free key, 100 req/min)
+ *   3. Pexels API — photos & videos (optional free key)
+ *   4. NASA Image & Video Library (zero key, ONLY when scene/episode matches space keywords)
+ *   5. Wikimedia Commons API (zero key, author + license URL)
+ *   6. Openverse API (zero key anonymous tier, Creative Commons)
  *
  * Usage:
- *   node pipeline/03_assets.mjs episodes/<id>/episode.json --out out/assets [--query "AI chips"] [--limit 3]
+ *   node pipeline/03_assets.mjs <episode.json> --out out/assets [--aspect 9:16|16:9] [--limit 5] [--media-mode photo|auto|video]
  */
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_VIDEO_BYTES = 18 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MIN_MEDIA_BYTES = 18 * 1024;
+
+const SPACE_RE =
+  /\b(space|starship|spacex|rocket|orbit|orbital|mars|moon|lunar|nasa|booster|raptor|re-?entry|galaxy|planet|satellite|launch|astronaut|asteroid|comet|cosmos|telescope|mechazilla|spacecraft|nebula|heat\s?shield)\b/i;
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'over', 'after', 'before',
+  'about', 'your', 'their', 'there', 'which', 'would', 'could', 'should', 'what', 'when',
+  'where', 'while', 'have', 'been', 'will', 'just', 'like', 'more', 'most', 'very', 'than',
+  'then', 'they', 'them', 'also', 'some', 'only', 'make', 'makes', 'made', 'even', 'here',
+  'were', 'being', 'does', 'did', 'not', 'but', 'are', 'was', 'can', 'how', 'why', 'who',
+  'our', 'its', 'out', 'all', 'any', 'new', 'now', 'one', 'two', 'three', 'first', 'second',
+  'next', 'real', 'actually', 'true', 'really', 'video', 'short', 'episode', 'chapter',
+  'break', 'watch', 'look', 'see', 'shows', 'show', 'data', 'news', 'today', 'works',
+]);
+
+// Official 20 lowercase Pixabay category values mapped from scene text
+const PIXABAY_CATEGORY_RULES = [
+  ['computer', /\b(ai|llm|claude|gemini|opus|model|code|coding|software|developer|server|chip|gpu|nvidia|cyber|data|algorithm|computer|terminal|quantum|robot|tech)\b/i],
+  ['science', /\b(space|rocket|starship|spacex|orbit|mars|moon|nasa|physics|chemistry|lab|research|quantum|atom|telescope|energy|plasma|thermal|science)\b/i],
+  ['business', /\b(finance|stock|market|invest|crypto|bitcoin|bank|economy|inflation|price|cost|dollar|billion|million|revenue|profit|ipo|trading|wealth|tax|budget|office|startup|business)\b/i],
+  ['health', /\b(health|medical|doctor|hospital|fitness|workout|sleep|brain|mental|medicine|vitamin|diet|nutrition|wellbeing|therapy)\b/i],
+  ['food', /\b(food|cook|cooking|recipe|kitchen|meal|chef|coffee|tea|restaurant|baking|pasta|bread|fruit|vegetable)\b/i],
+  ['nature', /\b(nature|forest|ocean|sea|river|mountain|wildlife|tree|flower|climate|weather|aurora|sunset|earth|eco|solar|wind|planet)\b/i],
+  ['transportation', /\b(car|ev|tesla|truck|train|plane|airplane|aviation|ship|highway|traffic|autonomous|driving|vehicle|flight)\b/i],
+  ['industry', /\b(factory|manufacturing|steel|welding|construction|engineering|turbine|industrial|machinery|warehouse|supply chain)\b/i],
+  ['buildings', /\b(city|architecture|skyscraper|bridge|downtown|home|house|apartment|real estate|urban|interior|building)\b/i],
+  ['sports', /\b(sport|football|soccer|basketball|tennis|run|running|marathon|athlete|gym|olympic|race|championship)\b/i],
+  ['travel', /\b(travel|vacation|airport|beach|island|hotel|passport|tourism|europe|japan|cityscape|adventure)\b/i],
+  ['education', /\b(learn|school|university|student|book|study|history|lesson|tutorial|course|library|education)\b/i],
+  ['music', /\b(music|song|concert|guitar|piano|studio|audio|podcast|sound|headphone|vinyl)\b/i],
+  ['people', /\b(people|team|meeting|crowd|family|portrait|worker|founder|ceo|interview|human)\b/i],
+  ['animals', /\b(animal|dog|cat|bird|lion|whale|wildlife|pet|safari|species)\b/i],
+  ['fashion', /\b(fashion|style|clothing|shoe|sneaker|runway|brand|luxury|watch|apparel)\b/i],
+  ['places', /\b(world|country|map|globe|street|landmark|monument|desert|canyon)\b/i],
+];
+
+function detectPixabayCategory(text) {
+  const s = String(text || '');
+  for (const [cat, re] of PIXABAY_CATEGORY_RULES) {
+    if (re.test(s)) return cat;
+  }
+  return '';
+}
+
+function extractKeywords(text, maxWords = 4) {
+  const tokens = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/^-+|-+$/g, ''))
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w) && !/^\d+$/.test(w));
+
+  const seen = new Set();
+  const picked = [];
+  for (const tok of tokens) {
+    if (seen.has(tok)) continue;
+    seen.add(tok);
+    picked.push(tok);
+    if (picked.length >= maxWords) break;
+  }
+  return picked.join(' ');
+}
 
 function parseArgs(argv) {
   const out = {};
@@ -28,10 +104,39 @@ function parseArgs(argv) {
   return out;
 }
 
+function readDiskCache(cacheDir, key) {
+  if (!cacheDir) return null;
+  const hash = crypto.createHash('sha256').update(key).digest('hex');
+  const file = path.join(cacheDir, `${hash}.json`);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const payload = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    if (payload && Date.now() - Number(payload.ts || 0) < CACHE_TTL_MS && Array.isArray(payload.items)) {
+      return payload.items;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function writeDiskCache(cacheDir, key, items) {
+  if (!cacheDir) return;
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const hash = crypto.createHash('sha256').update(key).digest('hex');
+    const file = path.join(cacheDir, `${hash}.json`);
+    fs.writeFileSync(file, JSON.stringify({ ts: Date.now(), items }), 'utf-8');
+  } catch {
+    // Non-fatal cache write error
+  }
+}
+
 async function fetchJson(url, extraHeaders = {}) {
   const resp = await fetch(url, {
+    signal: AbortSignal.timeout(12000),
     headers: {
-      'User-Agent': 'TechPulseStudio/3.0 (media license helper)',
+      'User-Agent': 'TechPulseStudio/5.0 (media selector)',
       ...extraHeaders,
     },
   });
@@ -39,6 +144,194 @@ async function fetchJson(url, extraHeaders = {}) {
     throw new Error(`HTTP ${resp.status} for ${url}`);
   }
   return resp.json();
+}
+
+async function downloadMedia(url, destBase, expectedKind = 'image') {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const resp = await fetch(url, {
+      signal: AbortSignal.timeout(25000),
+      headers: { 'User-Agent': 'TechPulseStudio/5.0 (media download)' },
+    });
+    if (!resp.ok) return null;
+    const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+    const isVideo = expectedKind === 'video' || ctype.startsWith('video/');
+    if (isVideo) {
+      if (!ctype.startsWith('video/')) return null;
+      const cl = Number(resp.headers.get('content-length') || 0);
+      if (cl > MAX_VIDEO_BYTES) return null;
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length < MIN_MEDIA_BYTES || buf.length > MAX_VIDEO_BYTES) return null;
+      const ext = ctype.includes('webm') ? '.webm' : '.mp4';
+      const dest = `${destBase}${ext}`;
+      fs.writeFileSync(dest, buf);
+      return { filename: path.basename(dest), media_type: 'video' };
+    }
+    if (!ctype.startsWith('image/')) return null;
+    const cl = Number(resp.headers.get('content-length') || 0);
+    if (cl > MAX_IMAGE_BYTES) return null;
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.length < MIN_MEDIA_BYTES || buf.length > MAX_IMAGE_BYTES) return null;
+    const ext = ctype.includes('png') ? '.png' : ctype.includes('webp') ? '.webp' : '.jpg';
+    const dest = `${destBase}${ext}`;
+    fs.writeFileSync(dest, buf);
+    return { filename: path.basename(dest), media_type: 'image' };
+  } catch {
+    return null;
+  }
+}
+
+function scoreCandidate(item, preferVertical, preferVideo) {
+  let score = item.baseScore || 0;
+  const w = Number(item.width || 0);
+  const h = Number(item.height || 0);
+  if (w >= 1200 || h >= 1200) score += 24;
+  else if (w >= 800 || h >= 800) score += 10;
+  if (w > 0 && h > 0) {
+    const isPortrait = h >= w;
+    if (preferVertical && isPortrait) score += 22;
+    else if (!preferVertical && !isPortrait) score += 22;
+  }
+  if (preferVideo && item.media_type === 'video') score += 30;
+  if (!preferVideo && item.media_type === 'image') score += 16;
+  if (item.popularity) {
+    score += Math.min(35, Math.log10(item.popularity + 1) * 12);
+  }
+  return score;
+}
+
+async function searchPixabayPhotos(query, limit, preferVertical, category) {
+  const key = process.env.PIXABAY_API_KEY?.trim();
+  if (!key) return [];
+  const orient = preferVertical ? 'vertical' : 'horizontal';
+  const catParam = category ? `&category=${encodeURIComponent(category)}` : '';
+  const url =
+    `https://pixabay.com/api/?key=${encodeURIComponent(key)}` +
+    `&q=${encodeURIComponent(query)}&image_type=photo&orientation=${orient}` +
+    `${catParam}&safesearch=true&order=popular&min_width=800&per_page=${Math.max(5, limit * 2)}`;
+  const data = await fetchJson(url);
+  let hits = data?.hits || [];
+  if (hits.length === 0) {
+    const broadUrl =
+      `https://pixabay.com/api/?key=${encodeURIComponent(key)}` +
+      `&q=${encodeURIComponent(query)}&image_type=photo&safesearch=true&order=popular&per_page=${Math.max(5, limit * 2)}`;
+    const broad = await fetchJson(broadUrl);
+    hits = broad?.hits || [];
+  }
+  return hits
+    .slice(0, Math.max(5, limit * 2))
+    .map((h) => ({
+      source: 'Pixabay',
+      media_type: 'image',
+      title: h.tags || query,
+      url: h.largeImageURL || h.webformatURL || '',
+      width: h.imageWidth || h.webformatWidth || 0,
+      height: h.imageHeight || h.webformatHeight || 0,
+      popularity: Number(h.likes || 0) * 3 + Number(h.downloads || 0) * 0.05,
+      baseScore: 52,
+      author: h.user || 'Pixabay Contributor',
+      license: 'Pixabay Content License',
+      license_url: 'https://pixabay.com/service/license-summary/',
+    }))
+    .filter((x) => Boolean(x.url));
+}
+
+async function searchPixabayVideos(query, limit, preferVertical, category) {
+  const key = process.env.PIXABAY_API_KEY?.trim();
+  if (!key) return [];
+  const catParam = category ? `&category=${encodeURIComponent(category)}` : '';
+  const url =
+    `https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}` +
+    `&q=${encodeURIComponent(query)}&video_type=film${catParam}` +
+    `&safesearch=true&order=popular&per_page=${Math.max(4, limit)}`;
+  const data = await fetchJson(url);
+  const hits = data?.hits || [];
+  return hits
+    .map((h) => {
+      const vids = h.videos || {};
+      const pick =
+        (vids.medium?.size && vids.medium.size <= MAX_VIDEO_BYTES ? vids.medium : null) ||
+        (vids.small?.size && vids.small.size <= MAX_VIDEO_BYTES ? vids.small : null) ||
+        vids.tiny ||
+        null;
+      if (!pick?.url) return null;
+      return {
+        source: 'Pixabay Video',
+        media_type: 'video',
+        title: h.tags || query,
+        url: pick.url,
+        width: pick.width || 0,
+        height: pick.height || 0,
+        popularity: Number(h.likes || 0) * 4 + Number(h.downloads || 0) * 0.08,
+        baseScore: 56,
+        author: h.user || 'Pixabay Contributor',
+        license: 'Pixabay Content License',
+        license_url: 'https://pixabay.com/service/license-summary/',
+      };
+    })
+    .filter((x) => Boolean(x))
+    .slice(0, limit);
+}
+
+async function searchPexelsPhotos(query, limit, preferVertical) {
+  const key = process.env.PEXELS_API_KEY?.trim();
+  if (!key) return [];
+  const orient = preferVertical ? 'portrait' : 'landscape';
+  const url =
+    `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}` +
+    `&orientation=${orient}&per_page=${Math.max(4, limit)}`;
+  const data = await fetchJson(url, { Authorization: key });
+  return (data?.photos || [])
+    .slice(0, limit)
+    .map((p) => ({
+      source: 'Pexels',
+      media_type: 'image',
+      title: p.alt || query,
+      url: p.src?.large2x || p.src?.large || p.src?.original || '',
+      width: p.width || 0,
+      height: p.height || 0,
+      popularity: 120,
+      baseScore: 46,
+      author: p.photographer || 'Pexels Contributor',
+      license: 'Pexels License (Free commercial use)',
+      license_url: 'https://www.pexels.com/license/',
+    }))
+    .filter((x) => Boolean(x.url));
+}
+
+async function searchPexelsVideos(query, limit, preferVertical) {
+  const key = process.env.PEXELS_API_KEY?.trim();
+  if (!key) return [];
+  const orient = preferVertical ? 'portrait' : 'landscape';
+  const url =
+    `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}` +
+    `&orientation=${orient}&per_page=${Math.max(3, limit)}`;
+  const data = await fetchJson(url, { Authorization: key });
+  return (data?.videos || [])
+    .map((v) => {
+      const files = (v.video_files || []).filter(
+        (f) => f.file_type === 'video/mp4' && f.link && Number(f.width || 0) >= 640 && Number(f.width || 0) <= 1920
+      );
+      files.sort((a, b) => Number(a.width || 0) - Number(b.width || 0));
+      const pick = files[Math.floor(files.length / 2)] || files[0];
+      if (!pick?.link) return null;
+      return {
+        source: 'Pexels Video',
+        media_type: 'video',
+        title: query,
+        url: pick.link,
+        width: pick.width || v.width || 0,
+        height: pick.height || v.height || 0,
+        popularity: 120,
+        baseScore: 50,
+        author: v.user?.name || 'Pexels Contributor',
+        license: 'Pexels License (Free commercial use)',
+        license_url: 'https://www.pexels.com/license/',
+      };
+    })
+    .filter((x) => Boolean(x))
+    .slice(0, limit);
 }
 
 async function searchNasa(query, limit) {
@@ -55,6 +348,10 @@ async function searchNasa(query, limit) {
         media_type: 'image',
         title: meta.title || query,
         url: link?.href || '',
+        width: 1200,
+        height: 900,
+        popularity: 80,
+        baseScore: 36,
         author: meta.center || 'NASA',
         license: 'Public Domain (NASA Media Usage Guidelines)',
         license_url: 'https://www.nasa.gov/nasa-brand-center/images-and-media/',
@@ -68,7 +365,7 @@ async function searchWikimedia(query, limit) {
   const url =
     `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*` +
     `&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${encodeURIComponent(query)}` +
-    `&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=1600`;
+    `&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=1600`;
   const data = await fetchJson(url);
   const pages = Object.values(data?.query?.pages || {});
   return pages
@@ -82,28 +379,39 @@ async function searchWikimedia(query, limit) {
         media_type: 'image',
         title: p.title || query,
         url: info.thumburl || info.url || '',
+        width: info.thumbwidth || info.width || 0,
+        height: info.thumbheight || info.height || 0,
+        popularity: 40,
+        baseScore: 22,
         author: stripTags(ext.Artist?.value) || 'Wikimedia Contributor',
         license: stripTags(ext.LicenseShortName?.value) || 'See license URL',
         license_url: stripTags(ext.LicenseUrl?.value) || info.descriptionurl || '',
       };
     })
-    .filter((x) => Boolean(x.url));
+    .filter(
+      (x) =>
+        Boolean(x.url) &&
+        /\.(jpe?g|png|webp)(\?|$)/i.test(x.url) &&
+        !/\.(pdf|djvu|svg|tif|tiff)(\/|$|\?)/i.test(`${x.title} ${x.url}`)
+    );
 }
 
 async function searchOpenverse(query, limit) {
-  // Reliable no-key Creative Commons search (anonymous tier works out of the box)
   const url =
     `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}` +
-    `&page_size=${Math.max(1, Math.min(20, limit))}&license_type=commercial`;
+    `&page_size=${Math.max(1, Math.min(12, limit))}&license_type=commercial`;
   const data = await fetchJson(url);
-  const results = data?.results || [];
-  return results
+  return (data?.results || [])
     .slice(0, limit)
     .map((r) => ({
       source: 'Openverse (Creative Commons)',
       media_type: 'image',
       title: r.title || query,
       url: r.url || r.thumbnail || '',
+      width: r.width || 0,
+      height: r.height || 0,
+      popularity: 30,
+      baseScore: 20,
       author: r.creator || 'Creative Commons Contributor',
       license: `${String(r.license || 'CC').toUpperCase()} ${r.license_version || ''}`.trim(),
       license_url: r.license_url || r.foreign_landing_url || '',
@@ -111,115 +419,10 @@ async function searchOpenverse(query, limit) {
     .filter((x) => Boolean(x.url));
 }
 
-async function searchPixabay(query, limit) {
-  const key = process.env.PIXABAY_API_KEY?.trim();
-  if (!key) return [];
-  const perPage = Math.max(3, limit);
-  const photoUrl =
-    `https://pixabay.com/api/?key=${encodeURIComponent(key)}` +
-    `&q=${encodeURIComponent(query)}&image_type=photo&safesearch=true&per_page=${perPage}`;
-  const videoUrl =
-    `https://pixabay.com/api/videos/?key=${encodeURIComponent(key)}` +
-    `&q=${encodeURIComponent(query)}&safesearch=true&per_page=${perPage}`;
-
-  const [photosRes, videosRes] = await Promise.allSettled([
-    fetchJson(photoUrl),
-    fetchJson(videoUrl),
-  ]);
-
-  const out = [];
-  if (photosRes.status === 'fulfilled') {
-    for (const h of (photosRes.value?.hits || []).slice(0, limit)) {
-      if (h.largeImageURL || h.webformatURL) {
-        out.push({
-          source: 'Pixabay',
-          media_type: 'image',
-          title: h.tags || query,
-          url: h.largeImageURL || h.webformatURL,
-          author: h.user || 'Pixabay Contributor',
-          license: 'Pixabay Content License',
-          license_url: 'https://pixabay.com/service/license-summary/',
-        });
-      }
-    }
-  }
-  if (videosRes.status === 'fulfilled') {
-    for (const v of (videosRes.value?.hits || []).slice(0, Math.min(2, limit))) {
-      const mp4 = v.videos?.medium?.url || v.videos?.large?.url || v.videos?.small?.url || '';
-      if (mp4) {
-        out.push({
-          source: 'Pixabay Video',
-          media_type: 'video',
-          title: v.tags || query,
-          url: mp4,
-          duration_sec: v.duration || 0,
-          author: v.user || 'Pixabay Contributor',
-          license: 'Pixabay Content License',
-          license_url: 'https://pixabay.com/service/license-summary/',
-        });
-      }
-    }
-  }
-  return out;
-}
-
-async function searchPexels(query, limit) {
-  const key = process.env.PEXELS_API_KEY?.trim();
-  if (!key) return [];
-  const headers = { Authorization: key };
-  const photoUrl = `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=${limit}`;
-  const videoUrl = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&per_page=${Math.min(3, limit)}`;
-
-  const [photosRes, videosRes] = await Promise.allSettled([
-    fetchJson(photoUrl, headers),
-    fetchJson(videoUrl, headers),
-  ]);
-
-  const out = [];
-  if (photosRes.status === 'fulfilled') {
-    for (const p of (photosRes.value?.photos || []).slice(0, limit)) {
-      const u = p.src?.large2x || p.src?.large || p.src?.original || '';
-      if (u) {
-        out.push({
-          source: 'Pexels',
-          media_type: 'image',
-          title: p.alt || query,
-          url: u,
-          author: p.photographer || 'Pexels Contributor',
-          license: 'Pexels License (Free commercial use, attribution appreciated)',
-          license_url: 'https://www.pexels.com/license/',
-        });
-      }
-    }
-  }
-  if (videosRes.status === 'fulfilled') {
-    for (const v of (videosRes.value?.videos || []).slice(0, Math.min(2, limit))) {
-      const best =
-        (v.video_files || []).find((f) => f.quality === 'hd' && f.width >= 1080) ||
-        (v.video_files || []).find((f) => f.file_type === 'video/mp4') ||
-        null;
-      if (best?.link) {
-        out.push({
-          source: 'Pexels Video',
-          media_type: 'video',
-          title: v.url || query,
-          url: best.link,
-          duration_sec: v.duration || 0,
-          author: v.user?.name || 'Pexels Contributor',
-          license: 'Pexels License (Free commercial use, attribution appreciated)',
-          license_url: 'https://www.pexels.com/license/',
-        });
-      }
-    }
-  }
-  return out;
-}
-
 function collectLocalAssets(episodeFile, outDir) {
   const epDir = path.dirname(path.resolve(episodeFile));
   const localAssetsDir = path.join(epDir, 'assets');
   if (!fs.existsSync(localAssetsDir)) return [];
-
   const entries = fs.readdirSync(localAssetsDir, { withFileTypes: true });
   const copied = [];
   for (const entry of entries) {
@@ -233,7 +436,7 @@ function collectLocalAssets(episodeFile, outDir) {
       source: 'Local Episode Screenshot / Clip',
       media_type: ext === '.webm' || ext === '.mp4' ? 'video' : 'image',
       title: entry.name,
-      local_path: path.relative(process.cwd(), dst),
+      local_file: entry.name,
       author: 'User-supplied',
       license: 'User-owned / fair-use evidence screenshot',
       license_url: '',
@@ -242,57 +445,160 @@ function collectLocalAssets(episodeFile, outDir) {
   return copied;
 }
 
+async function fetchPool(query, limit, preferVertical, preferVideo, allowNasa, category, cacheDir) {
+  const cacheKey = JSON.stringify({ v: 5, query, preferVertical, preferVideo, allowNasa, category });
+  const cached = readDiskCache(cacheDir, cacheKey);
+  if (cached) {
+    return cached
+      .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo) }))
+      .sort((a, b) => b._score - a._score);
+  }
+
+  const tasks = [
+    searchPixabayPhotos(query, limit, preferVertical, category),
+    searchPexelsPhotos(query, limit, preferVertical),
+    searchWikimedia(query, limit),
+    searchOpenverse(query, limit),
+  ];
+  if (preferVideo) {
+    tasks.push(searchPixabayVideos(query, limit, preferVertical, category));
+    tasks.push(searchPexelsVideos(query, limit, preferVertical));
+  }
+  // Gate NASA strictly behind space-related topics so non-space videos stay relevant
+  if (allowNasa) {
+    tasks.push(searchNasa(query, limit));
+  }
+
+  const settled = await Promise.allSettled(tasks);
+  const pool = [];
+  for (const res of settled) {
+    if (res.status === 'fulfilled') pool.push(...res.value);
+  }
+
+  if (pool.length > 0) {
+    writeDiskCache(cacheDir, cacheKey, pool);
+  }
+
+  return pool
+    .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo) }))
+    .sort((a, b) => b._score - a._score);
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   if (!args.episode || !args.out) {
-    console.error('Usage: node pipeline/03_assets.mjs <episode.json> --out <dir> [--query "AI chips"] [--limit 3]');
+    console.error(
+      'Usage: node pipeline/03_assets.mjs <episode.json> --out <dir> [--aspect 9:16|16:9] [--limit 5] [--media-mode photo|auto|video] [--cache .cache/media]'
+    );
     process.exit(1);
   }
 
   const episode = JSON.parse(fs.readFileSync(path.resolve(args.episode), 'utf-8'));
   const outDir = path.resolve(args.out);
-  const limit = Math.max(1, Math.min(8, Number(args.limit || 3)));
-  const query = String(args.query || episode.topic || episode.title || 'technology').trim();
+  const cacheDir = args.cache ? path.resolve(args.cache) : path.resolve(process.cwd(), '.cache/media');
+  const limit = Math.max(2, Math.min(8, Number(args.limit || 5)));
+  const mediaMode = ['photo', 'auto', 'video'].includes(String(args['media-mode'] || 'photo'))
+    ? String(args['media-mode'] || 'photo')
+    : 'photo';
+  const preferVertical = args.aspect === '9:16' || (args.aspect !== '16:9' && episode.format === 'short');
+  const fallbackTopic = String(args.query || episode.topic || episode.title || 'abstract background').trim();
+  const episodeCategory = detectPixabayCategory(`${episode.topic || ''} ${episode.title || ''}`);
   fs.mkdirSync(outDir, { recursive: true });
 
   const localAssets = collectLocalAssets(args.episode, outDir);
-  const records = [...localAssets];
+  const allRecords = [...localAssets];
+  const usedUrls = new Set();
+  const sceneManifest = {};
 
-  const [nasa, wiki, openverse, pixabay, pexels] = await Promise.allSettled([
-    searchNasa(query, limit),
-    searchWikimedia(query, limit),
-    searchOpenverse(query, limit),
-    searchPixabay(query, limit),
-    searchPexels(query, limit),
-  ]);
+  for (const scene of episode.scenes || []) {
+    if (scene.type === 'chapter_bumper' || scene.hero_media?.url) continue;
 
-  const providers = [
-    ['NASA', nasa],
-    ['Wikimedia', wiki],
-    ['Openverse', openverse],
-    ['Pixabay', pixabay],
-    ['Pexels', pexels],
-  ];
-  for (const [name, res] of providers) {
-    if (res.status === 'fulfilled') records.push(...res.value);
-    else console.warn(`[assets] ${name} lookup skipped: ${res.reason?.message || res.reason}`);
+    const sceneText = `${scene.broll_query || ''} ${scene.chapter || ''} ${scene.data?.headline || ''} ${scene.narration || ''}`;
+    const primaryQuery = String(
+      scene.broll_query?.trim() || extractKeywords(sceneText, 4) || extractKeywords(fallbackTopic, 3) || fallbackTopic
+    ).trim();
+    const fallbackQuery = extractKeywords(`${scene.chapter || ''} ${fallbackTopic}`, 2) || episodeCategory || 'abstract';
+    const category = detectPixabayCategory(sceneText) || episodeCategory;
+    const allowNasa = SPACE_RE.test(sceneText) || SPACE_RE.test(fallbackTopic);
+
+    const sceneKind = scene.media_kind || 'auto';
+    const preferVideo =
+      mediaMode === 'video' ||
+      sceneKind === 'video' ||
+      (mediaMode === 'auto' && sceneKind !== 'photo' && scene.type === 'hook_slam');
+
+    let pool = await fetchPool(primaryQuery, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
+    if (pool.length === 0 && fallbackQuery && fallbackQuery !== primaryQuery) {
+      pool = await fetchPool(fallbackQuery, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
+    }
+    for (const item of pool.slice(0, 3)) allRecords.push(item);
+
+    let picked = null;
+    let pickedMeta = null;
+    for (const cand of pool) {
+      if (usedUrls.has(cand.url)) continue;
+      const base = path.join(outDir, `bg_${scene.id}`);
+      const dl = await downloadMedia(cand.url, base, cand.media_type);
+      if (dl) {
+        usedUrls.add(cand.url);
+        picked = dl;
+        pickedMeta = cand;
+        break;
+      }
+    }
+
+    if (picked && pickedMeta) {
+      sceneManifest[scene.id] = {
+        local_file: picked.filename,
+        media_type: picked.media_type,
+        query: primaryQuery,
+        category: category || undefined,
+        source: pickedMeta.source,
+        author: pickedMeta.author,
+        license: pickedMeta.license,
+        title: pickedMeta.title,
+        score: Math.round(pickedMeta._score),
+      };
+      console.log(
+        `[assets] ${scene.id} <- ${pickedMeta.source} [${picked.media_type}] (${picked.filename}, score ${Math.round(
+          pickedMeta._score
+        )})`
+      );
+    }
   }
+
+  const manifestPath = path.join(outDir, 'manifest.json');
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify(
+      {
+        episode_id: episode.id,
+        aspect: preferVertical ? '9:16' : '16:9',
+        media_mode: mediaMode,
+        scenes: sceneManifest,
+      },
+      null,
+      2
+    ),
+    'utf-8'
+  );
 
   const licenseLog = {
     episode_id: episode.id,
-    query,
-    total_assets: records.length,
+    query: fallbackTopic,
+    media_mode: mediaMode,
+    total_assets: allRecords.length,
+    downloaded_scene_bgs: Object.keys(sceneManifest).length,
     local_assets_copied: localAssets.length,
-    openverse_enabled: true,
     pixabay_enabled: Boolean(process.env.PIXABAY_API_KEY?.trim()),
     pexels_enabled: Boolean(process.env.PEXELS_API_KEY?.trim()),
-    assets: records,
+    assets: allRecords.map(({ _score, ...rest }) => rest),
   };
 
   const outPath = path.join(outDir, 'licenses.json');
   fs.writeFileSync(outPath, JSON.stringify(licenseLog, null, 2), 'utf-8');
   console.log(
-    `[assets] Saved ${records.length} asset record(s) (${localAssets.length} local, Openverse ON, Pixabay=${licenseLog.pixabay_enabled}, Pexels=${licenseLog.pexels_enabled}) -> ${outPath}`
+    `[assets] Downloaded ${licenseLog.downloaded_scene_bgs} B-roll asset(s) (mode=${mediaMode}, Pixabay=${licenseLog.pixabay_enabled}, Pexels=${licenseLog.pexels_enabled}) -> ${manifestPath}`
   );
 }
 

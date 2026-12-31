@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Image as ImageIcon,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -15,8 +17,10 @@ import {
   type Episode,
 } from '../types/episode.ts';
 import { createDeterministicStage, type StageRenderer } from '../lib/stageEngine.ts';
+import { MODEL_3D_META, render3DModel } from '../lib/models3d.ts';
 import { buildCaptionChunks, getActiveCaptionState } from '../lib/captions.ts';
 import { formatTimestamp, sanitizeUrl } from '../lib/validate.ts';
+import { resolveSceneBackdrop } from '../lib/contrast.ts';
 import { SceneRenderer } from './SceneRenderer.tsx';
 
 interface CinemaStageProps {
@@ -61,9 +65,16 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   const [playing, setPlaying] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(isVertical);
   const [scale, setScale] = useState(0.5);
+  const [brollMap, setBrollMap] = useState<
+    Record<string, { url: string; kind: 'image' | 'video'; source: string; author: string; query: string }>
+  >({});
+  const [brollVisible, setBrollVisible] = useState(true);
+  const [brollLoading, setBrollLoading] = useState(false);
+  const [brollError, setBrollError] = useState<string | null>(null);
 
   const frameWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<StageRenderer | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(0);
@@ -108,6 +119,20 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     );
   }, [activeSlot?.index, virtualW, virtualH]);
 
+  const activeModel3d =
+    activeSlot?.scene.model_3d && activeSlot.scene.model_3d !== 'none'
+      ? activeSlot.scene.model_3d
+      : null;
+  const activeModelMeta = activeModel3d ? MODEL_3D_META[activeModel3d] : null;
+  // Match canvas pixel dimensions to the exact framed viewport bay so 3D geometry is never stretched
+  const modelCanvasW = isVertical ? 984 : 816;
+  const modelCanvasH = isVertical ? 380 : 646;
+
+  const resolvedBackdrop = useMemo(() => {
+    if (!activeSlot) return 'studio';
+    return resolveSceneBackdrop(episode.backdrop_theme, activeSlot.scene, episode.topic);
+  }, [episode.backdrop_theme, activeSlot, episode.topic]);
+
   useEffect(() => {
     if (!stageRef.current) return;
     const impact = localTime < 0.45 ? 1 - localTime / 0.45 : 0;
@@ -115,9 +140,19 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
       localTime,
       activeSlot?.duration || 5,
       ACCENT_PALETTES[accent].hex,
-      impact
+      impact,
+      resolvedBackdrop
     );
-  }, [localTime, activeSlot?.duration, accent, virtualW, virtualH]);
+    if (modelCanvasRef.current && activeModel3d && activeSlot) {
+      render3DModel(
+        modelCanvasRef.current,
+        activeModel3d,
+        localTime,
+        activeSlot.duration,
+        ACCENT_PALETTES[accent].hex
+      );
+    }
+  }, [localTime, activeSlot, activeModel3d, accent, resolvedBackdrop, virtualW, virtualH, modelCanvasW, modelCanvasH]);
 
   useEffect(() => {
     if (!playing) {
@@ -167,6 +202,35 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   const shakeX = localTime < 0.18 ? Math.sin(localTime * 80) * (1 - localTime / 0.18) * 6 : 0;
   const pal = ACCENT_PALETTES[accent];
   const heroUrl = sanitizeUrl(activeSlot?.scene.hero_media?.url);
+  const autoBroll = activeSlot && brollVisible && !heroUrl ? brollMap[activeSlot.scene.id] : undefined;
+  const autoBrollUrl = autoBroll ? sanitizeUrl(autoBroll.url) : '';
+  const hasBrollBg = Boolean(heroUrl || autoBrollUrl);
+  const brollScale = 1 + (localTime / Math.max(activeSlot?.duration || 1, 0.2)) * 0.08;
+
+  const handleMatchBroll = async () => {
+    setBrollLoading(true);
+    setBrollError(null);
+    try {
+      const resp = await fetch('/api/broll-resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ episode, aspect }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'Could not load B-roll');
+      setBrollMap(data?.scenes || {});
+      setBrollVisible(true);
+    } catch (err) {
+      setBrollError((err as Error).message);
+    } finally {
+      setBrollLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setBrollMap({});
+    setBrollError(null);
+  }, [episode.id, aspect]);
 
   const jumpScene = (idx: number) => {
     const target = schedule[Math.max(0, Math.min(schedule.length - 1, idx))];
@@ -211,6 +275,34 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
             </button>
           ))}
 
+          {Object.keys(brollMap).length > 0 && (
+            <button
+              onClick={() => setBrollVisible((v) => !v)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                brollVisible
+                  ? 'border-white/30 bg-white/10 text-white'
+                  : 'border-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle matched B-roll background layer"
+            >
+              {brollVisible ? 'B-Roll On' : 'B-Roll Off'}
+            </button>
+          )}
+
+          <button
+            onClick={handleMatchBroll}
+            disabled={brollLoading}
+            className="px-3 py-1.5 text-xs font-medium rounded-md border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 disabled:opacity-60"
+            title="Fetch script-matched stock photos & video clips via Pixabay / Pexels / Wikimedia / Openverse"
+          >
+            {brollLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <ImageIcon className="w-3.5 h-3.5" />
+            )}
+            {brollLoading ? 'Matching…' : Object.keys(brollMap).length > 0 ? 'Refresh B-Roll' : 'Match B-Roll'}
+          </button>
+
           {isVertical && (
             <button
               onClick={() => setShowSafeZone((v) => !v)}
@@ -226,6 +318,12 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
           )}
         </div>
       </div>
+
+      {brollError && (
+        <div className="text-xs text-rose-300 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/25">
+          B-roll match error: {brollError}
+        </div>
+      )}
 
       {/* Responsive Stage Frame */}
       <div
@@ -298,6 +396,63 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
             />
           )}
 
+          {/* Auto-matched script-aware stock B-roll (Pixabay / Pexels / Wikimedia / Openverse / conditional NASA) */}
+          {autoBrollUrl && autoBroll?.kind === 'video' && (
+            <video
+              key={autoBrollUrl}
+              src={autoBrollUrl}
+              muted
+              loop
+              autoPlay
+              playsInline
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                opacity: activeModel3d ? 0.28 : 0.46,
+                filter: 'contrast(1.06) saturate(0.9) brightness(0.76)',
+                transform: `scale(${brollScale})`,
+                transformOrigin: 'center center',
+                pointerEvents: 'none',
+              }}
+            />
+          )}
+          {autoBrollUrl && autoBroll?.kind === 'image' && (
+            <img
+              key={autoBrollUrl}
+              src={autoBrollUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                opacity: activeModel3d ? 0.28 : 0.46,
+                filter: 'contrast(1.06) saturate(0.9) brightness(0.76)',
+                transform: `scale(${brollScale})`,
+                transformOrigin: 'center center',
+                pointerEvents: 'none',
+              }}
+            />
+          )}
+
+          {/* Dual-layer readability scrim when B-roll photo or video is active */}
+          {hasBrollBg && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                background:
+                  'radial-gradient(ellipse at 50% 42%, rgba(2,6,14,0.42) 0%, rgba(2,6,14,0.78) 88%), linear-gradient(180deg, rgba(2,6,14,0.62) 0%, rgba(2,6,14,0.24) 36%, rgba(2,6,14,0.48) 70%, rgba(2,6,14,0.88) 100%)',
+              }}
+            />
+          )}
+
           {/* Atmospheric overlays */}
           <div className="tp-stage-vignette" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
           <div className="tp-film-grain" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
@@ -355,7 +510,8 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                 alignItems: 'center',
                 padding: '0 5%',
                 fontSize: isVertical ? 20 : 17,
-                color: 'rgba(232,238,247,0.74)',
+                color: 'rgba(238,243,251,0.84)',
+                textShadow: '0 2px 10px rgba(0,0,0,0.85)',
                 letterSpacing: '0.05em',
                 overflow: 'hidden',
                 whiteSpace: 'nowrap',
@@ -365,7 +521,10 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                 TECHPULSE STUDIO
                 {activeSlot?.scene.chapter ? ` · ${activeSlot.scene.chapter.toUpperCase()}` : ''}
               </span>
-              <span>{activeSources ? `SOURCE: ${activeSources}` : 'CHAPTER BREAK'}</span>
+              <span>
+                {activeSources ? `SOURCE: ${activeSources}` : 'CHAPTER BREAK'}
+                {autoBroll ? ` · B-ROLL: ${autoBroll.source.toUpperCase()}` : ''}
+              </span>
             </div>
 
             {/* Row 2 (9:16 only): Dedicated Short Hook lane */}
@@ -401,7 +560,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
               </div>
             )}
 
-            {/* Main Visual Stage Slot — strictly clipped so cards NEVER cross into captions */}
+            {/* Main Visual Stage Slot — strictly clipped so cards & 3D bays NEVER cross into captions */}
             <div
               style={{
                 position: 'relative',
@@ -414,26 +573,208 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   isVertical && showSafeZone ? '1px dashed rgba(34,211,238,0.35)' : undefined,
               }}
             >
-              {activeSlot && (
+              {activeSlot && activeModel3d && activeModelMeta ? (
                 <div
                   style={{
                     width: '100%',
                     height: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    transform: `translateX(${shakeX}px) scale(${cameraScale})`,
-                    transformOrigin: 'center center',
+                    minHeight: 0,
+                    minWidth: 0,
+                    display: isVertical ? 'flex' : 'grid',
+                    flexDirection: isVertical ? 'column' : undefined,
+                    gridTemplateColumns: isVertical ? undefined : '46% minmax(0, 1fr)',
+                    gap: isVertical ? 20 : 40,
+                    padding: isVertical ? '12px 48px 18px' : '20px 64px',
+                    alignItems: 'stretch',
                   }}
                 >
-                  <SceneRenderer
-                    scene={activeSlot.scene}
-                    localTime={localTime}
-                    duration={activeSlot.duration}
-                    accent={accent}
-                    isVertical={isVertical}
-                  />
+                  {/* Dedicated Framed 3D CAD Viewport Bay (zero text over canvas!) */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      minHeight: 0,
+                      minWidth: 0,
+                      height: isVertical ? 468 : '100%',
+                      flexShrink: 0,
+                      overflow: 'hidden',
+                      borderRadius: 22,
+                      background:
+                        'linear-gradient(180deg, rgba(10,17,32,0.86) 0%, rgba(4,8,16,0.92) 100%)',
+                      border: `1px solid ${pal.hex}57`,
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.14), 0 24px 54px rgba(0,0,0,0.68), 0 0 36px ${pal.hex}24`,
+                    }}
+                  >
+                    <div
+                      className="font-mono-num"
+                      style={{
+                        height: 44,
+                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0 22px',
+                        borderBottom: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.025)',
+                        fontSize: 15,
+                        letterSpacing: '0.12em',
+                        color: '#e2e8f0',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontWeight: 700,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: 999,
+                            backgroundColor: pal.hex,
+                            boxShadow: `0 0 12px ${pal.hex}`,
+                            flexShrink: 0,
+                          }}
+                        />
+                        {activeModelMeta.title}
+                      </span>
+                      <span style={{ fontSize: 13, color: 'rgba(226,232,240,0.56)', flexShrink: 0 }}>
+                        3D CAD VIEWPORT
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        position: 'relative',
+                        flex: 1,
+                        minHeight: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        background: `radial-gradient(circle at 50% 52%, ${pal.hex}1c, transparent 72%)`,
+                      }}
+                    >
+                      <canvas
+                        key={`${activeModel3d}-${aspect}`}
+                        ref={modelCanvasRef}
+                        width={modelCanvasW}
+                        height={modelCanvasH}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'block',
+                        }}
+                      />
+                    </div>
+
+                    <div
+                      className="font-mono-num"
+                      style={{
+                        height: 44,
+                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexWrap: 'nowrap',
+                        gap: 20,
+                        padding: '0 18px',
+                        borderTop: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(2,5,11,0.55)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {activeModelMeta.legend.map((item) => (
+                        <span
+                          key={item.label}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontSize: 14,
+                            color: 'rgba(226,232,240,0.88)',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 999,
+                              backgroundColor: item.color,
+                              flexShrink: 0,
+                            }}
+                          />
+                          {item.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Dedicated Editorial Content Bay (strictly separated from 3D viewport!) */}
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      minWidth: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        transform: `translateX(${shakeX}px) scale(${1 + (cameraScale - 1) * 0.6})`,
+                        transformOrigin: 'center center',
+                      }}
+                    >
+                      <SceneRenderer
+                        scene={activeSlot.scene}
+                        localTime={localTime}
+                        duration={activeSlot.duration}
+                        accent={accent}
+                        isVertical={isVertical}
+                        compact3d={true}
+                      />
+                    </div>
+                  </div>
                 </div>
+              ) : (
+                activeSlot && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 2,
+                      width: '100%',
+                      height: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transform: `translateX(${shakeX}px) scale(${cameraScale})`,
+                      transformOrigin: 'center center',
+                    }}
+                  >
+                    <SceneRenderer
+                      scene={activeSlot.scene}
+                      localTime={localTime}
+                      duration={activeSlot.duration}
+                      accent={accent}
+                      isVertical={isVertical}
+                    />
+                  </div>
+                )
               )}
             </div>
 
@@ -475,7 +816,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                             ? '#ffffff'
                             : isPast
                             ? 'rgba(238,243,251,0.96)'
-                            : 'rgba(238,243,251,0.58)',
+                            : 'rgba(241,245,249,0.74)',
                           transform: isAct ? 'scale(1.08)' : 'scale(1)',
                           textShadow: isAct ? `0 0 22px ${pal.hex}` : undefined,
                           boxShadow: isAct ? `inset 0 -4px 0 ${pal.hex}` : undefined,

@@ -7,6 +7,7 @@ export const HELIUM_VS_OPUS_EPISODE: Episode = {
   topic: 'AI Benchmarks & Pricing',
   format: 'short',
   accent: 'cyan',
+  backdrop_theme: 'ai',
   is_demo: false,
   target_audience:
     'Developers, founders, and curious AI fans deciding between Google Gemini Helium and Anthropic Claude Opus 5.5',
@@ -65,6 +66,8 @@ export const HELIUM_VS_OPUS_EPISODE: Episode = {
       chapter: 'Cold Open',
       export_short: true,
       short_hook: 'SAME SCORE. 2.7× CHEAPER.',
+      model_3d: 'ai_core',
+      broll_query: 'artificial intelligence neural network dark',
       voice_style: 'High-energy tech host, sharp pause after the number, zero hype fluff',
       sfx: 'impact',
       source_ids: ['src-aa', 'src-google'],

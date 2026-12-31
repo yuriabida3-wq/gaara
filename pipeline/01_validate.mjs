@@ -19,6 +19,16 @@ const ALLOWED_TYPES = new Set([
   'chapter_bumper',
 ]);
 
+const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
+const ALLOWED_MODELS_3D = new Set([
+  'none',
+  'starship_full',
+  'raptor_cluster',
+  'starship_reentry',
+  'booster_catch',
+  'ai_core',
+]);
+
 const BANNED_INTROS = [
   'welcome back',
   'hey guys',
@@ -53,6 +63,11 @@ if (!['short', 'long'].includes(episode.format)) {
 }
 if (!['cyan', 'red', 'amber', 'violet'].includes(episode.accent)) {
   errors.push(`Invalid accent "${episode.accent}"`);
+}
+if (episode.backdrop_theme && !ALLOWED_BACKDROPS.has(episode.backdrop_theme)) {
+  errors.push(
+    `Invalid backdrop_theme "${episode.backdrop_theme}" (expected "auto" | "studio" | "space" | "ai" | "finance" | "nature")`
+  );
 }
 
 const sourceIds = new Set();
@@ -133,6 +148,15 @@ if (!Array.isArray(episode.scenes) || episode.scenes.length < 3) {
     }
     if (sc.hero_media?.url && !/^(https?:\/\/|\/|data:image\/)/.test(sc.hero_media.url)) {
       errors.push(`Scene "${sc.id}" has unsafe hero_media.url scheme.`);
+    }
+    if (sc.model_3d && !ALLOWED_MODELS_3D.has(sc.model_3d)) {
+      errors.push(`Scene "${sc.id}" uses unknown model_3d "${sc.model_3d}".`);
+    }
+    if (sc.backdrop_theme && !ALLOWED_BACKDROPS.has(sc.backdrop_theme)) {
+      errors.push(`Scene "${sc.id}" uses unknown backdrop_theme "${sc.backdrop_theme}".`);
+    }
+    if (sc.type === 'chapter_bumper' && sc.model_3d && sc.model_3d !== 'none') {
+      warnings.push(`Scene "${sc.id}" is a chapter_bumper with model_3d "${sc.model_3d}" (usually keep bumpers clean).`);
     }
   });
 }

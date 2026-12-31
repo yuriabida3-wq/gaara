@@ -18,6 +18,16 @@ export const ALLOWED_SCENE_TYPES = new Set([
   'chapter_bumper',
 ]);
 
+export const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
+export const ALLOWED_MODELS_3D = new Set([
+  'none',
+  'starship_full',
+  'raptor_cluster',
+  'starship_reentry',
+  'booster_catch',
+  'ai_core',
+]);
+
 export function sanitizeUrl(url?: string): string {
   if (!url) return '';
   const trimmed = url.trim();
@@ -56,6 +66,14 @@ export function validateEpisode(episode: Episode): ValidationReport {
         max_consecutive_same_type: 0,
       },
     };
+  }
+
+  if (episode.backdrop_theme && !ALLOWED_BACKDROPS.has(episode.backdrop_theme)) {
+    errors.push({
+      level: 'error',
+      code: 'BAD_BACKDROP_THEME',
+      message: `Invalid backdrop_theme "${episode.backdrop_theme}" (expected "auto" | "studio" | "space" | "ai" | "finance" | "nature").`,
+    });
   }
 
   const sourceIds = new Set<string>();
@@ -215,6 +233,33 @@ export function validateEpisode(episode: Episode): ValidationReport {
         code: 'UNSAFE_MEDIA_URL',
         scene_id: scene.id,
         message: `Scene "${scene.id}" hero_media URL must be http(s), root-relative, or data:image/.`,
+      });
+    }
+
+    if (scene.model_3d && !ALLOWED_MODELS_3D.has(scene.model_3d)) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_MODEL_3D',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" uses unknown model_3d "${scene.model_3d}".`,
+      });
+    }
+
+    if (scene.backdrop_theme && !ALLOWED_BACKDROPS.has(scene.backdrop_theme)) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_SCENE_BACKDROP',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" uses unknown backdrop_theme "${scene.backdrop_theme}".`,
+      });
+    }
+
+    if (scene.type === 'chapter_bumper' && scene.model_3d && scene.model_3d !== 'none') {
+      warnings.push({
+        level: 'warning',
+        code: 'BUMPER_MODEL_3D',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" is a chapter_bumper with a 3D model attached (usually keep bumpers clean).`,
       });
     }
   });
