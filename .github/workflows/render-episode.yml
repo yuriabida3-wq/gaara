@@ -8,7 +8,7 @@ on:
         required: true
         default: 'sample-ai-bench'
       mode:
-        description: 'preview (fast 15fps draft) or render (full 1080p MP4)'
+        description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
         options:
           - preview
@@ -49,6 +49,15 @@ jobs:
         with:
           path: ~/.cache/pip
           key: pip-tts-${{ runner.os }}-v1
+
+      - name: Cache TTS narration WAVs (cuts repeat prepare time to ~15s)
+        uses: actions/cache@v4
+        with:
+          path: .cache/tts
+          key: tts-${{ inputs.episode_id }}-${{ hashFiles(format('episodes/{0}/episode.json', inputs.episode_id)) }}
+          restore-keys: |
+            tts-${{ inputs.episode_id }}-
+            tts-
 
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
@@ -105,7 +114,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 10
       matrix:
         scene: ${{ fromJson(needs.prepare.outputs.scenes) }}
         aspect: ${{ fromJson(needs.prepare.outputs.aspects) }}
@@ -116,7 +125,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install FFmpeg, Chromium system deps & Fonts (Anton, DM Sans, JetBrains Mono)
+      - name: Cache Google Fonts (Anton, DM Sans, JetBrains Mono)
+        id: fonts-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/fonts
+          key: tp-fonts-v1
+
+      - name: Install FFmpeg & Chromium system deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -125,10 +141,12 @@ jobs:
             libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
             libpango-1.0-0 libcairo2
           sudo apt-get install -y --no-install-recommends libasound2t64 || sudo apt-get install -y --no-install-recommends libasound2 || true
-          mkdir -p ~/.local/share/fonts
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf" -o ~/.local/share/fonts/Anton-Regular.ttf || echo "warn: Anton font download failed"
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf" -o ~/.local/share/fonts/DMSans.ttf || echo "warn: DM Sans font download failed"
-          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o ~/.local/share/fonts/JetBrainsMono.ttf || echo "warn: JetBrains Mono font download failed"
+          if [ "${{ steps.fonts-cache.outputs.cache-hit }}" != "true" ]; then
+            mkdir -p ~/.local/share/fonts
+            curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf" -o ~/.local/share/fonts/Anton-Regular.ttf || echo "warn: Anton font download failed"
+            curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf" -o ~/.local/share/fonts/DMSans.ttf || echo "warn: DM Sans font download failed"
+            curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o ~/.local/share/fonts/JetBrainsMono.ttf || echo "warn: JetBrains Mono font download failed"
+          fi
           fc-cache -f || true
 
       - name: Download audio master timings
@@ -147,30 +165,40 @@ jobs:
             --timings "out/audio/timings.json" \
             --out "out/scene_${ASPECT_TAG}"
 
-      - name: Cache npm, HyperFrames & Playwright browser
+      - name: Cache HyperFrames CLI & Playwright Chromium
+        id: hf-cache
         uses: actions/cache@v4
         with:
           path: |
+            ~/.local/hyperframes
             ~/.npm
             ~/.cache/ms-playwright
             ~/.cache/hyperframes
-          key: hyperframes-browser-${{ runner.os }}-v2
+          key: hyperframes-cli-browser-${{ runner.os }}-v3
+
+      - name: Install cached HyperFrames CLI (avoids slow npx resolution per scene)
+        run: |
+          if [ ! -x "$HOME/.local/hyperframes/node_modules/.bin/hyperframes" ]; then
+            mkdir -p "$HOME/.local/hyperframes"
+            npm install --prefix "$HOME/.local/hyperframes" --no-audit --no-fund hyperframes
+          fi
 
       - name: Render scene chunk via HyperFrames
         env:
           HYPERFRAMES_NO_ORPHAN_CLEANUP: "1"
         run: |
+          HF_BIN="$HOME/.local/hyperframes/node_modules/.bin/hyperframes"
           ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
-          FPS=$([ "${{ inputs.mode }}" = "preview" ] && echo "15" || echo "30")
+          FPS=$([ "${{ inputs.mode }}" = "preview" ] && echo "24" || echo "30")
           QUALITY=$([ "${{ inputs.mode }}" = "preview" ] && echo "draft" || echo "high")
           mkdir -p "out/chunks_${ASPECT_TAG}"
           OUT_FILE="$GITHUB_WORKSPACE/out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
-          npx --yes hyperframes doctor || true
-          npx --yes hyperframes render \
+          "$HF_BIN" render \
             --composition "out/scene_${ASPECT_TAG}/index.html" \
             --output "$OUT_FILE" \
             --fps "$FPS" \
             --quality "$QUALITY" \
+            --workers 2 \
             --format mp4
 
       - name: Upload temporary chunk (1-day retention)

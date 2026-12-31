@@ -57,3 +57,7 @@ This document is the permanent project brain for **TechPulse Studio**. It record
 2. **Custom studio SFX WAV pack** placed in `assets/sfx/{impact,whoosh,riser,ping}.wav` (automatically picked up by `pipeline/02_audio.py`).
 3. **Optional background music library** (`templates/music/bed.mp3` — already wired for `sidechaincompress` ducking in `pipeline/05_stitch_mix.mjs`).
 4. **Optional pre-rendered Blender/Cycles hero loops** (transparent or screen-blended `.webm` assets rendered on Kaggle free 30 hrs/wk GPU and attached via `hero_media`).
+
+## 9. v2 Broadcast Upgrade (Zero-Overlap + Faster Renders)
+- **Rigid Non-Overlapping CSS Grid:** Both `CinemaStage.tsx` and `pipeline/04_build_scene.mjs` lock Header, Short Hook (`9:16`), clipped Visual Stage (`overflow: hidden`), Chunked Captions (`4 words` on `9:16`, `7 words` on `16:9` synced to `timings.json`), and Shorts UI Safe Zone into separate grid rows so animations and camera dolly push-in can **never** overlap captions.
+- **Cloud Speed Optimizations:** `.cache/tts`, Google Fonts, and a pre-installed `hyperframes` binary are all cached across runs; `max-parallel: 10` with `--workers 2` utilizes GitHub Free concurrency nearly twice as fast; `preview` mode renders smooth `24fps draft`.

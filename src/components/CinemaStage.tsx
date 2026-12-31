@@ -15,6 +15,7 @@ import {
   type Episode,
 } from '../types/episode.ts';
 import { createDeterministicStage, type StageRenderer } from '../lib/stageEngine.ts';
+import { buildCaptionChunks, getActiveCaptionState } from '../lib/captions.ts';
 import { formatTimestamp, sanitizeUrl } from '../lib/validate.ts';
 import { SceneRenderer } from './SceneRenderer.tsx';
 
@@ -67,7 +68,6 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   const rafRef = useRef<number | null>(null);
   const lastTickRef = useRef<number>(0);
 
-  // Locate active scene slot at currentTime
   const activeSlot = useMemo(() => {
     for (let i = 0; i < schedule.length; i++) {
       if (currentTime < schedule[i].end || i === schedule.length - 1) {
@@ -78,6 +78,16 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   }, [schedule, currentTime]);
 
   const localTime = Math.max(0, Math.min(activeSlot?.duration || 1, currentTime - (activeSlot?.start || 0)));
+
+  const captionChunks = useMemo(() => {
+    if (!activeSlot) return [];
+    return buildCaptionChunks(activeSlot.scene.narration, activeSlot.duration, isVertical);
+  }, [activeSlot, isVertical]);
+
+  const captionState = useMemo(
+    () => getActiveCaptionState(captionChunks, localTime),
+    [captionChunks, localTime]
+  );
 
   useEffect(() => {
     if (!frameWrapRef.current) return;
@@ -98,7 +108,6 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     );
   }, [activeSlot?.index, virtualW, virtualH]);
 
-  // Render deterministic 3D canvas frame whenever time, accent, or dimensions change
   useEffect(() => {
     if (!stageRef.current) return;
     const impact = localTime < 0.45 ? 1 - localTime / 0.45 : 0;
@@ -110,7 +119,6 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     );
   }, [localTime, activeSlot?.duration, accent, virtualW, virtualH]);
 
-  // Playback loop
   useEffect(() => {
     if (!playing) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -136,7 +144,6 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     };
   }, [playing, totalDuration]);
 
-  // Reset cursor if episode changes length
   useEffect(() => {
     if (currentTime > totalDuration) setCurrentTime(0);
   }, [totalDuration, currentTime]);
@@ -145,26 +152,19 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     setShowSafeZone(aspect === '9:16');
   }, [aspect]);
 
-  const sourcesById = useMemo(() => {
-    return Object.fromEntries(episode.sources.map((s) => [s.id, s]));
-  }, [episode.sources]);
+  const sourcesById = useMemo(
+    () => Object.fromEntries(episode.sources.map((s) => [s.id, s])),
+    [episode.sources]
+  );
 
   const activeSources = (activeSlot?.scene.source_ids || [])
     .map((id) => sourcesById[id]?.publisher || id)
     .join(' · ');
 
-  const words = (activeSlot?.scene.narration || '').trim().split(/\s+/).filter(Boolean);
-  const activeWordIdx = words.length
-    ? Math.min(
-        words.length - 1,
-        Math.floor((localTime / Math.max((activeSlot?.duration || 1) * 0.92, 0.2)) * words.length)
-      )
-    : -1;
-
-  // Transition impact flash + chromatic edge split on cuts
-  const flashOpacity = localTime < 0.34 ? (1 - localTime / 0.34) * 0.36 : 0;
-  const cameraScale = 1 + (localTime / Math.max(activeSlot?.duration || 1, 0.2)) * 0.04;
-  const shakeX = localTime < 0.2 ? Math.sin(localTime * 80) * (1 - localTime / 0.2) * 8 : 0;
+  const flashOpacity = localTime < 0.34 ? (1 - localTime / 0.34) * 0.34 : 0;
+  // Slightly tighter dolly push-in clipped inside the dedicated grid stage cell
+  const cameraScale = 1 + (localTime / Math.max(activeSlot?.duration || 1, 0.2)) * 0.032;
+  const shakeX = localTime < 0.18 ? Math.sin(localTime * 80) * (1 - localTime / 0.18) * 6 : 0;
   const pal = ACCENT_PALETTES[accent];
   const heroUrl = sanitizeUrl(activeSlot?.scene.hero_media?.url);
 
@@ -183,9 +183,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
               key={a}
               onClick={() => onAspectChange(a)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                aspect === a
-                  ? 'bg-white text-[#04060b]'
-                  : 'text-slate-300 hover:text-white'
+                aspect === a ? 'bg-white text-[#04060b]' : 'text-slate-300 hover:text-white'
               }`}
             >
               {a === '16:9' ? '16:9 Long-Form' : '9:16 Shorts'}
@@ -313,7 +311,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   inset: 0,
                   pointerEvents: 'none',
                   opacity: flashOpacity,
-                  background: `radial-gradient(circle at 50% 50%, rgba(255,255,255,0.92), ${pal.hex}66 55%, transparent 85%)`,
+                  background: `radial-gradient(circle at 50% 50%, rgba(255,255,255,0.9), ${pal.hex}66 55%, transparent 85%)`,
                 }}
               />
               <div
@@ -321,7 +319,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   position: 'absolute',
                   inset: 0,
                   pointerEvents: 'none',
-                  opacity: flashOpacity * 1.4,
+                  opacity: flashOpacity * 1.35,
                   background: 'linear-gradient(90deg, rgba(244,63,94,0.28), transparent 22%)',
                 }}
               />
@@ -330,152 +328,187 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   position: 'absolute',
                   inset: 0,
                   pointerEvents: 'none',
-                  opacity: flashOpacity * 1.4,
+                  opacity: flashOpacity * 1.35,
                   background: 'linear-gradient(270deg, rgba(34,211,238,0.28), transparent 22%)',
                 }}
               />
             </>
           )}
 
-          {/* Camera Dolly Container */}
-          {activeSlot && (
-            <div
-              style={{
-                position: 'absolute',
-                inset: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingTop: isVertical ? '10%' : '5%',
-                paddingBottom: isVertical ? '23%' : '12%',
-                transform: `translateX(${shakeX}px) scale(${cameraScale})`,
-                transformOrigin: 'center center',
-              }}
-            >
-              <SceneRenderer
-                scene={activeSlot.scene}
-                localTime={localTime}
-                duration={activeSlot.duration}
-                accent={accent}
-                isVertical={isVertical}
-              />
-            </div>
-          )}
-
-          {/* Top source citation bar */}
-          <div
-            className="font-mono-num"
-            style={{
-              position: 'absolute',
-              left: '5%',
-              right: '5%',
-              top: isVertical ? '5%' : '4%',
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: isVertical ? 20 : 17,
-              color: 'rgba(232,238,247,0.72)',
-              letterSpacing: '0.05em',
-            }}
-          >
-            <span>
-              TECHPULSE STUDIO
-              {activeSlot?.scene.chapter ? ` · ${activeSlot.scene.chapter.toUpperCase()}` : ''}
-            </span>
-            <span>{activeSources ? `SOURCE: ${activeSources}` : 'CHAPTER BREAK'}</span>
-          </div>
-
-          {/* Optional 2-second Short hook banner on tagged 9:16 clips */}
-          {isVertical && activeSlot?.scene.export_short && activeSlot.scene.short_hook && localTime < 2.4 && (
-            <div
-              style={{
-                position: 'absolute',
-                left: '7%',
-                right: '7%',
-                top: '10.5%',
-                textAlign: 'center',
-                pointerEvents: 'none',
-                opacity: localTime > 2.0 ? (2.4 - localTime) / 0.4 : 1,
-              }}
-            >
-              <div
-                className="tp-stage-card"
-                style={{
-                  display: 'inline-block',
-                  padding: '16px 28px',
-                  borderRadius: 14,
-                  borderColor: pal.hex,
-                  background: 'rgba(4,6,11,0.92)',
-                  fontSize: 32,
-                  fontWeight: 800,
-                  color: '#ffffff',
-                  boxShadow: `0 0 34px ${pal.hex}55`,
-                }}
-              >
-                {activeSlot.scene.short_hook}
-              </div>
-            </div>
-          )}
-
-          {/* Word-by-word active caption strip */}
+          {/* RIGID NON-OVERLAPPING BROADCAST GRID */}
           <div
             style={{
               position: 'absolute',
-              left: '6%',
-              right: '6%',
-              bottom: isVertical ? '21%' : '6%',
-              textAlign: 'center',
-              fontSize: isVertical ? 42 : 36,
-              fontWeight: 700,
-              lineHeight: 1.24,
-              textShadow: '0 4px 18px rgba(0,0,0,0.95)',
+              inset: 0,
+              display: 'grid',
+              gridTemplateRows: isVertical
+                ? '132px 124px minmax(0, 1fr) 256px 380px'
+                : '86px minmax(0, 1fr) 172px 46px',
             }}
           >
-            {words.map((word, idx) => {
-              const isAct = idx === activeWordIdx;
-              const isPast = idx < activeWordIdx;
-              return (
-                <span
-                  key={`${idx}-${word}`}
-                  style={{
-                    display: 'inline-block',
-                    margin: '0 0.14em',
-                    color: isAct
-                      ? '#ffffff'
-                      : isPast
-                      ? 'rgba(238,243,251,0.94)'
-                      : 'rgba(238,243,251,0.5)',
-                    textShadow: isAct ? `0 0 24px ${pal.hex}` : undefined,
-                  }}
-                >
-                  {word}
-                </span>
-              );
-            })}
-          </div>
-
-          {/* Optional Shorts safe-zone guide */}
-          {isVertical && showSafeZone && (
+            {/* Row 1: Header & Source Attribution */}
             <div
               className="font-mono-num"
               style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: '19%',
-                borderTop: '2px dashed rgba(245,158,11,0.65)',
-                background: 'rgba(245,158,11,0.08)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '0 5%',
+                fontSize: isVertical ? 20 : 17,
+                color: 'rgba(232,238,247,0.74)',
+                letterSpacing: '0.05em',
+                overflow: 'hidden',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>
+                TECHPULSE STUDIO
+                {activeSlot?.scene.chapter ? ` · ${activeSlot.scene.chapter.toUpperCase()}` : ''}
+              </span>
+              <span>{activeSources ? `SOURCE: ${activeSources}` : 'CHAPTER BREAK'}</span>
+            </div>
+
+            {/* Row 2 (9:16 only): Dedicated Short Hook lane */}
+            {isVertical && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0 6%',
+                  overflow: 'hidden',
+                }}
+              >
+                {activeSlot?.scene.export_short && activeSlot.scene.short_hook && localTime < 2.6 && (
+                  <div
+                    className="tp-stage-card"
+                    style={{
+                      display: 'inline-block',
+                      padding: '14px 28px',
+                      borderRadius: 14,
+                      borderColor: pal.hex,
+                      background: 'rgba(4,6,11,0.92)',
+                      fontSize: 28,
+                      fontWeight: 800,
+                      color: '#ffffff',
+                      boxShadow: `0 0 30px ${pal.hex}55`,
+                      opacity: localTime > 2.2 ? (2.6 - localTime) / 0.4 : 1,
+                    }}
+                  >
+                    {activeSlot.scene.short_hook}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Main Visual Stage Slot — strictly clipped so cards NEVER cross into captions */}
+            <div
+              style={{
+                position: 'relative',
+                overflow: 'hidden',
+                minHeight: 0,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: 22,
-                color: '#fcd34d',
-                pointerEvents: 'none',
+                borderBottom:
+                  isVertical && showSafeZone ? '1px dashed rgba(34,211,238,0.35)' : undefined,
               }}
             >
-              SHORTS UI SAFE ZONE — KEEP CAPTIONS & SOURCES ABOVE
+              {activeSlot && (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transform: `translateX(${shakeX}px) scale(${cameraScale})`,
+                    transformOrigin: 'center center',
+                  }}
+                >
+                  <SceneRenderer
+                    scene={activeSlot.scene}
+                    localTime={localTime}
+                    duration={activeSlot.duration}
+                    accent={accent}
+                    isVertical={isVertical}
+                  />
+                </div>
+              )}
             </div>
-          )}
+
+            {/* Dedicated Chunked Broadcast Captions Row (4 words 9:16 / 7 words 16:9) */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0 6%',
+                overflow: 'hidden',
+              }}
+            >
+              {captionState.chunk && (
+                <div
+                  style={{
+                    maxWidth: '96%',
+                    padding: isVertical ? '16px 30px' : '12px 28px',
+                    borderRadius: 18,
+                    background: 'rgba(4,7,14,0.84)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    boxShadow: '0 16px 40px rgba(0,0,0,0.68)',
+                    textAlign: 'center',
+                    fontSize: isVertical ? 46 : 38,
+                    fontWeight: 800,
+                    lineHeight: 1.18,
+                  }}
+                >
+                  {captionState.chunk.words.map((w) => {
+                    const isAct = w.index === captionState.activeWordIndex;
+                    const isPast = w.index < captionState.activeWordIndex;
+                    return (
+                      <span
+                        key={w.index}
+                        style={{
+                          display: 'inline-block',
+                          margin: '0 0.16em',
+                          color: isAct
+                            ? '#ffffff'
+                            : isPast
+                            ? 'rgba(238,243,251,0.96)'
+                            : 'rgba(238,243,251,0.58)',
+                          transform: isAct ? 'scale(1.08)' : 'scale(1)',
+                          textShadow: isAct ? `0 0 22px ${pal.hex}` : undefined,
+                          boxShadow: isAct ? `inset 0 -4px 0 ${pal.hex}` : undefined,
+                          paddingBottom: 2,
+                        }}
+                      >
+                        {w.word}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Safe Zone Row */}
+            <div
+              className="font-mono-num"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: isVertical && showSafeZone ? 'rgba(245,158,11,0.08)' : 'transparent',
+                borderTop:
+                  isVertical && showSafeZone ? '2px dashed rgba(245,158,11,0.65)' : 'none',
+                fontSize: 22,
+                color: '#fcd34d',
+              }}
+            >
+              {isVertical && showSafeZone
+                ? 'SHORTS UI SAFE ZONE — ZERO OVERLAP LOCKED'
+                : null}
+            </div>
+          </div>
 
           {/* Animated bottom progress bar */}
           <div
@@ -581,10 +614,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                 </span>
                 {SCENE_TYPE_LABELS[slot.scene.type]}
                 {slot.scene.export_short && (
-                  <span
-                    className="font-mono-num ml-1.5 text-[10px]"
-                    style={{ color: pal.hex }}
-                  >
+                  <span className="font-mono-num ml-1.5 text-[10px]" style={{ color: pal.hex }}>
                     9:16
                   </span>
                 )}
