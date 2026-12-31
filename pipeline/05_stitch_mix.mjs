@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/**
+ * TechPulse Studio — Pipeline 05: Lossless Concat + Single Master Audio Mix + Auto-Shorts + youtube_meta.txt
+ * Usage:
+ *   node pipeline/05_stitch_mix.mjs --episode <episode.json> --chunks <dir> --audio <audio_dir> --out <out_dir> --aspect <16:9|9:16>
+ */
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 2; i < argv.length; i++) {
+    if (argv[i].startsWith('--')) {
+      out[argv[i].slice(2)] = argv[++i];
+    }
+  }
+  return out;
+}
+
+function fmtChapter(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function runFfmpeg(args) {
+  execFileSync('ffmpeg', args, { stdio: 'inherit' });
+}
+
+function main() {
+  const args = parseArgs(process.argv);
+  if (!args.episode || !args.chunks || !args.audio || !args.out) {
+    console.error(
+      'Usage: node pipeline/05_stitch_mix.mjs --episode <episode.json> --chunks <dir> --audio <audio_dir> --out <out_dir> --aspect <16:9|9:16>'
+    );
+    process.exit(1);
+  }
+
+  const episode = JSON.parse(fs.readFileSync(path.resolve(args.episode), 'utf-8'));
+  const audioDir = path.resolve(args.audio);
+  const chunksDir = path.resolve(args.chunks);
+  const outDir = path.resolve(args.out);
+  const aspectTag = args.aspect === '9:16' ? '9x16' : '16x9';
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const timings = JSON.parse(fs.readFileSync(path.join(audioDir, 'timings.json'), 'utf-8'));
+  const voiceMaster = path.join(audioDir, 'voice_master.wav');
+  const sfxDir = path.join(audioDir, 'sfx');
+
+  const mp4Files = episode.scenes.map((scene, idx) => {
+    const candidates = [
+      path.join(chunksDir, `${String(idx).padStart(3, '0')}_${scene.id}.mp4`),
+      path.join(chunksDir, `${scene.id}.mp4`),
+    ];
+    const found = candidates.find((p) => fs.existsSync(p));
+    if (!found) throw new Error(`Missing rendered chunk for scene "${scene.id}" in ${chunksDir}`);
+    return found;
+  });
+
+  // 1. Lossless video concat (no re-encoding artifacts)
+  const listPath = path.join(outDir, `concat_${aspectTag}.txt`);
+  fs.writeFileSync(
+    listPath,
+    mp4Files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
+    'utf-8'
+  );
+  const silentVideo = path.join(outDir, `video_silent_${aspectTag}.mp4`);
+  runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+
+  // 2. Mix ONE continuous voice master + timed studio micro-SFX
+  const inputs = ['-i', voiceMaster];
+  const filterParts = [];
+  let sfxIndex = 1;
+  const mixLabels = ['[0:a]'];
+
+  for (const sc of timings.scenes) {
+    const cue = sc.sfx || 'none';
+    if (cue === 'none') continue;
+    const sfxFile = path.join(sfxDir, `${cue}.wav`);
+    if (!fs.existsSync(sfxFile)) continue;
+    const delayMs = Math.max(0, Math.round(sc.start * 1000));
+    inputs.push('-i', sfxFile);
+    const label = `[sfx${sfxIndex}]`;
+    filterParts.push(`[${sfxIndex}:a]volume=0.34,adelay=${delayMs}|${delayMs}${label}`);
+    mixLabels.push(label);
+    sfxIndex++;
+  }
+
+  const preMusicAudio = path.join(outDir, `audio_pre_${aspectTag}.wav`);
+  const finalAudio = path.join(outDir, `audio_master_${aspectTag}.wav`);
+  const musicBed = path.resolve(process.cwd(), 'templates/music/bed.mp3');
+  const hasMusic = fs.existsSync(musicBed);
+
+  if (mixLabels.length > 1) {
+    filterParts.push(
+      `${mixLabels.join('')}amix=inputs=${mixLabels.length}:normalize=0:dropout_transition=0[aout]`
+    );
+    runFfmpeg([
+      '-y',
+      ...inputs,
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[aout]',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      preMusicAudio,
+    ]);
+  } else {
+    fs.copyFileSync(voiceMaster, preMusicAudio);
+  }
+
+  // Optional background music ducking (if templates/music/bed.mp3 exists)
+  if (hasMusic) {
+    console.log(`[stitch] Mixing optional background music with sidechaincompress: ${musicBed}`);
+    runFfmpeg([
+      '-y',
+      '-i',
+      preMusicAudio,
+      '-stream_loop',
+      '-1',
+      '-i',
+      musicBed,
+      '-filter_complex',
+      '[1:a]volume=0.16,aformat=sample_rates=48000:channel_layouts=stereo[bg];' +
+        '[0:a]asplit=2[voice][sc];' +
+        '[bg][sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=320[ducked];' +
+        '[voice][ducked]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[master]',
+      '-map',
+      '[master]',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      finalAudio,
+    ]);
+  } else {
+    runFfmpeg([
+      '-y',
+      '-i',
+      preMusicAudio,
+      '-af',
+      'loudnorm=I=-14:TP=-1.5:LRA=11',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      finalAudio,
+    ]);
+  }
+  fs.rmSync(preMusicAudio, { force: true });
+
+  // 3. Final mux with AAC 192k + faststart
+  const finalMp4 = path.join(outDir, `${episode.id}_${aspectTag}.mp4`);
+  runFfmpeg([
+    '-y',
+    '-i',
+    silentVideo,
+    '-i',
+    finalAudio,
+    '-c:v',
+    'copy',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-movflags',
+    '+faststart',
+    '-shortest',
+    finalMp4,
+  ]);
+  fs.rmSync(silentVideo, { force: true });
+
+  // 4. Auto-extract tagged Shorts clips from 9:16 master
+  if (aspectTag === '9x16') {
+    const shorts = timings.scenes.filter((s) => s.export_short);
+    shorts.forEach((sc, i) => {
+      const shortOut = path.join(outDir, `${episode.id}_short_${String(i + 1).padStart(2, '0')}_${sc.id}.mp4`);
+      runFfmpeg([
+        '-y',
+        '-ss',
+        String(sc.start.toFixed(3)),
+        '-t',
+        String(sc.duration.toFixed(3)),
+        '-i',
+        finalMp4,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '160k',
+        '-movflags',
+        '+faststart',
+        shortOut,
+      ]);
+      console.log(`[stitch] Extracted Short: ${shortOut}`);
+    });
+  }
+
+  // 5. Generate youtube_meta.txt with exact chapter timestamps from timings.json
+  let lastCh = '';
+  const chapters = [];
+  for (const sc of timings.scenes) {
+    const ch = sc.chapter || (sc.index === 0 ? 'Cold Open' : '');
+    if (ch && ch !== lastCh) {
+      chapters.push(`${fmtChapter(sc.start)} ${ch}`);
+      lastCh = ch;
+    }
+  }
+  const metaText = [
+    `=== TECHPULSE STUDIO — YOUTUBE METADATA ===`,
+    `Episode: ${episode.id}`,
+    `Runtime: ${fmtChapter(timings.total_duration)} (${timings.total_duration.toFixed(2)}s)`,
+    ``,
+    `TITLE OPTIONS:`,
+    ...(episode.packaging?.title_options || []).map((t, i) => `${i + 1}. ${t}`),
+    ``,
+    `THUMBNAIL TEXT: ${episode.packaging?.thumbnail_text || ''}`,
+    ``,
+    `CHAPTERS:`,
+    ...chapters,
+    ``,
+    `DESCRIPTION:`,
+    episode.packaging?.description || '',
+    ``,
+    `SOURCES:`,
+    ...(episode.sources || []).map((s) => `- [${s.id}] ${s.publisher}: ${s.label} — ${s.url}`),
+    ``,
+    `TAGS: ${(episode.packaging?.tags || []).join(', ')}`,
+    ``,
+    `DISCLOSURE REMINDER:`,
+    episode.packaging?.ai_disclosure_note || '',
+  ].join('\n');
+
+  fs.writeFileSync(path.join(outDir, 'youtube_meta.txt'), metaText, 'utf-8');
+  console.log(`[stitch] Master ready: ${finalMp4}`);
+}
+
+main();

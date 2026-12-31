@@ -1,0 +1,320 @@
+import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, Loader2, PlaySquare } from 'lucide-react';
+import {
+  ACCENT_PALETTES,
+  type AccentTheme,
+  type AspectRatio,
+  type Episode,
+  type EpisodeFormat,
+  type ValidationReport,
+} from '../types/episode.ts';
+import { formatTimestamp } from '../lib/validate.ts';
+import { CinemaStage } from './CinemaStage.tsx';
+
+interface StudioTabProps {
+  episode: Episode;
+  validation: ValidationReport;
+  aspect: AspectRatio;
+  accent: AccentTheme;
+  geminiConfigured: boolean | null;
+  onAspectChange: (a: AspectRatio) => void;
+  onAccentChange: (a: AccentTheme) => void;
+  onEpisodeGenerated: (ep: Episode) => void;
+  onResetSample: () => void;
+  onOpenPreview: () => void;
+}
+
+const STARTER_NOTES = `Topic: SpaceX Starship Raptor 3 Thrust-to-Weight & Thermal Testing (replace with your verified notes & URLs)
+- Claim 1: Add your verified thrust / mass / chamber pressure figure with exact source URL.
+- Claim 2: Add a real comparison metric against the previous engine generation or rival vehicle.
+- Catch / caveat: Note the real engineering trade-off (cooling margins, refurbishment turnaround, or test-stand limits).
+- Evidence screenshot: Mention any launch-broadcast frame, press note, or FAA filing you want panned in evidence_pan.
+Source URLs:
+https://www.spacex.com/vehicles/starship/`;
+
+export const StudioTab: React.FC<StudioTabProps> = ({
+  episode,
+  validation,
+  aspect,
+  accent,
+  geminiConfigured,
+  onAspectChange,
+  onAccentChange,
+  onEpisodeGenerated,
+  onResetSample,
+  onOpenPreview,
+}) => {
+  const [notes, setNotes] = useState(STARTER_NOTES);
+  const [topic, setTopic] = useState('');
+  const [format, setFormat] = useState<EpisodeFormat>(episode.format);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const pal = ACCENT_PALETTES[accent];
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setStatusMsg(null);
+    setLoading(true);
+    try {
+      const resp = await fetch('/api/generate-episode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes, format, accent, topic }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setError(data?.error || 'Generation failed.');
+        return;
+      }
+      if (data?.episode) {
+        onEpisodeGenerated(data.episode as Episode);
+        setStatusMsg(`Generated "${data.episode.title}" with ${data.episode.scenes?.length || 0} scenes.`);
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Network error while contacting server.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Left: Brief -> Script Form */}
+      <section className="xl:col-span-5 rounded-xl bg-[#0a101d] border border-white/10 p-5 md:p-6 flex flex-col gap-5">
+        <div>
+          <h1 className="text-xl font-semibold text-white tracking-tight">
+            Brief to Script Architect
+          </h1>
+          <p className="text-sm text-slate-400 mt-1.5 leading-relaxed">
+            Paste verified news notes and URLs. The backend structures a retention-checked episode JSON with cited sources, varied scene types, voice direction, and tagged 9:16 Shorts.
+          </p>
+        </div>
+
+        <form onSubmit={handleGenerate} className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Format
+              </label>
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#050811] border border-white/10">
+                {(['short', 'long'] as EpisodeFormat[]).map((f) => (
+                  <button
+                    type="button"
+                    key={f}
+                    onClick={() => setFormat(f)}
+                    className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      format === f
+                        ? 'bg-white text-[#04060b]'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f === 'short' ? 'Short (9:16)' : 'Long + Shorts'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                Stage Accent
+              </label>
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#050811] border border-white/10">
+                {(['cyan', 'red', 'amber', 'violet'] as AccentTheme[]).map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    onClick={() => onAccentChange(key)}
+                    title={ACCENT_PALETTES[key].label}
+                    className={`h-8 rounded-md flex items-center justify-center transition-colors ${
+                      accent === key ? 'bg-white/15 ring-1 ring-white/40' : 'hover:bg-white/5'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full"
+                      style={{ backgroundColor: ACCENT_PALETTES[key].hex }}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="topic-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              Topic focus (optional)
+            </label>
+            <input
+              id="topic-input"
+              type="text"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              placeholder="e.g. AI Benchmarks, Tesla FSD v14, Starship Flight"
+              className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-white/35"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="notes-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+              Verified research notes & source URLs
+            </label>
+            <textarea
+              id="notes-input"
+              rows={8}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-3 text-sm text-slate-100 leading-relaxed font-mono-num focus:outline-none focus:border-white/35 resize-y"
+              placeholder="Paste verified stats, press quotes, dates, and URLs..."
+            />
+          </div>
+
+          {geminiConfigured === false && (
+            <p className="text-xs text-amber-300/90 leading-relaxed">
+              Server AI script generation activates once <span className="font-mono-num">GEMINI_API_KEY</span> is set in Secrets. You can still preview, edit, and export the loaded sample episode right now.
+            </p>
+          )}
+
+          {error && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {statusMsg && (
+            <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200 flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{statusMsg}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-5 py-2.5 rounded-lg text-sm font-semibold text-[#04060b] flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
+              style={{ backgroundColor: pal.hex }}
+            >
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {loading ? 'Generating...' : 'Generate Episode'}
+            </button>
+            <button
+              type="button"
+              onClick={onResetSample}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-slate-300 border border-white/12 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
+            >
+              Load Sample Episode
+            </button>
+          </div>
+        </form>
+
+        {/* Real Validation & Retention Diagnostics */}
+        <div className="border-t border-white/10 pt-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">Retention & Source Check</h2>
+            <span
+              className={`text-xs font-mono-num ${
+                validation.valid ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
+              {validation.valid
+                ? `Valid · ${validation.warnings.length} warn`
+                : `${validation.errors.length} error(s)`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 text-xs">
+            <div>
+              <div className="text-slate-400">Runtime</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {formatTimestamp(validation.stats.total_duration_sec)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Scene Variety</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {validation.stats.unique_scene_types} / 10 types
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Hook Length</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {validation.stats.hook_duration_sec.toFixed(1)}s
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Tagged Shorts</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {validation.stats.short_tagged_count} clips
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Cited Sources</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {validation.stats.source_count} sources
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Honest Catch</div>
+              <div className="font-mono-num text-sm text-white mt-0.5">
+                {validation.stats.has_caveat_scene ? 'Included' : 'Missing'}
+              </div>
+            </div>
+          </div>
+
+          {(validation.errors.length > 0 || validation.warnings.length > 0) && (
+            <ul className="flex flex-col gap-1.5 pt-2 border-t border-white/10 text-xs">
+              {validation.errors.map((err, i) => (
+                <li key={`e-${i}`} className="text-rose-300 leading-relaxed">
+                  Error · {err.message}
+                </li>
+              ))}
+              {validation.warnings.map((w, i) => (
+                <li key={`w-${i}`} className="text-amber-300/90 leading-relaxed">
+                  Notice · {w.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      {/* Right: Live Stage Preview Anchor */}
+      <section className="xl:col-span-7 flex flex-col gap-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">{episode.title}</h2>
+            <div className="text-xs text-slate-400 mt-0.5">
+              <span>{episode.topic}</span>
+              <span className="mx-2" aria-hidden="true">·</span>
+              <span>{episode.scenes.length} scenes</span>
+              {episode.is_demo && (
+                <>
+                  <span className="mx-2" aria-hidden="true">·</span>
+                  <span className="text-amber-300">Illustrative sample data</span>
+                </>
+              )}
+            </div>
+          </div>
+          <button
+            onClick={onOpenPreview}
+            className="text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <PlaySquare className="w-4 h-4" />
+            Open Full Stage
+          </button>
+        </div>
+
+        <CinemaStage
+          episode={episode}
+          aspect={aspect}
+          accent={accent}
+          onAspectChange={onAspectChange}
+          onAccentChange={onAccentChange}
+          compact
+        />
+      </section>
+    </div>
+  );
+};

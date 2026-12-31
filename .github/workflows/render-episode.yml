@@ -1,0 +1,227 @@
+name: Render TechPulse Episode
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode_id:
+        description: 'Episode folder name under episodes/'
+        required: true
+        default: 'sample-ai-bench'
+      mode:
+        description: 'preview (fast 15fps draft) or render (full 1080p MP4)'
+        type: choice
+        options:
+          - preview
+          - render
+        default: 'render'
+      aspect:
+        description: 'Output aspect ratio'
+        type: choice
+        options:
+          - '16:9'
+          - '9:16'
+          - 'both'
+        default: 'both'
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      scenes: ${{ steps.plan.outputs.scenes }}
+      aspects: ${{ steps.plan.outputs.aspects }}
+      episode_path: ${{ steps.plan.outputs.episode_path }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Python pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-tts-${{ runner.os }}-v1
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Python TTS stack (edge-tts>=7.4.3 required)
+        run: pip install --upgrade "edge-tts>=7.4.3" google-genai
+
+      - name: Validate episode schema, sources & retention rules
+        run: node pipeline/01_validate.mjs "episodes/${{ inputs.episode_id }}/episode.json"
+
+      - name: Verify optional free media & local screenshots
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: |
+          node pipeline/03_assets.mjs \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --out "out/assets" \
+            --limit 3 || true
+
+      - name: Generate continuous voice master + procedural SFX
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts' }}
+        run: |
+          python3 pipeline/02_audio.py \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --out "out/audio" \
+            --cache ".cache/tts"
+
+      - name: Upload temporary audio master (1-day retention to stay under 500 MB cap)
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-${{ inputs.episode_id }}
+          path: out/audio
+          retention-days: 1
+
+      - name: Build parallel matrix plan
+        id: plan
+        run: |
+          node -e '
+            const fs = require("fs");
+            const epPath = "episodes/${{ inputs.episode_id }}/episode.json";
+            const ep = JSON.parse(fs.readFileSync(epPath, "utf8"));
+            const scenes = ep.scenes.map((s, idx) => ({ id: s.id, idx }));
+            const reqAspect = "${{ inputs.aspect }}";
+            const aspects = reqAspect === "both" ? ["16:9", "9:16"] : [reqAspect];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `scenes=${JSON.stringify(scenes)}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `aspects=${JSON.stringify(aspects)}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `episode_path=${epPath}\n`);
+          '
+
+  render_scenes:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        scene: ${{ fromJson(needs.prepare.outputs.scenes) }}
+        aspect: ${{ fromJson(needs.prepare.outputs.aspects) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install FFmpeg & Fonts (Anton, DM Sans, JetBrains Mono)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig curl
+          mkdir -p ~/.local/share/fonts
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf" -o ~/.local/share/fonts/Anton-Regular.ttf
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz,wght%5D.ttf" -o ~/.local/share/fonts/DMSans.ttf
+          curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" -o ~/.local/share/fonts/JetBrainsMono.ttf
+          fc-cache -f
+
+      - name: Download audio master timings
+        uses: actions/download-artifact@v4
+        with:
+          name: audio-${{ inputs.episode_id }}
+          path: out/audio
+
+      - name: Compile standalone HyperFrames scene HTML
+        run: |
+          ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
+          node pipeline/04_build_scene.mjs \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --scene "${{ matrix.scene.id }}" \
+            --aspect "${{ matrix.aspect }}" \
+            --timings "out/audio/timings.json" \
+            --out "out/scene_${ASPECT_TAG}"
+
+      - name: Cache npm, HyperFrames & Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+            ~/.cache/hyperframes
+          key: hyperframes-browser-${{ runner.os }}-v1
+
+      - name: Render scene chunk via HyperFrames
+        run: |
+          ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
+          FPS=$([ "${{ inputs.mode }}" = "preview" ] && echo "15" || echo "30")
+          CRF=$([ "${{ inputs.mode }}" = "preview" ] && echo "28" || echo "18")
+          mkdir -p "out/chunks_${ASPECT_TAG}"
+          OUT_MP4="out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
+          npx --yes @heygen/hyperframes render \
+            "out/scene_${ASPECT_TAG}" \
+            --output "$OUT_MP4" \
+            --fps "$FPS" \
+            --crf "$CRF"
+
+      - name: Upload temporary chunk (1-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ inputs.episode_id }}-${{ matrix.aspect == '9:16' && '9x16' || '16x9' }}-${{ matrix.scene.id }}
+          path: out/chunks_*/*.mp4
+          retention-days: 1
+
+  stitch_and_release:
+    needs: [prepare, render_scenes]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Download audio master
+        uses: actions/download-artifact@v4
+        with:
+          name: audio-${{ inputs.episode_id }}
+          path: out/audio
+
+      - name: Download all rendered chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-${{ inputs.episode_id }}-*
+          path: out/downloaded_chunks
+          merge-multiple: false
+
+      - name: Stitch lossless MP4s, mix -14 LUFS master, extract Shorts & QA gate
+        run: |
+          mkdir -p out/release
+          for ASPECT in ${{ join(fromJson(needs.prepare.outputs.aspects), ' ') }}; do
+            TAG=$(echo "$ASPECT" | tr ':' 'x')
+            mkdir -p "out/chunks_${TAG}"
+            find out/downloaded_chunks -type f -path "*${TAG}*" -name "*.mp4" -exec cp {} "out/chunks_${TAG}/" \;
+            node pipeline/05_stitch_mix.mjs \
+              --episode "episodes/${{ inputs.episode_id }}/episode.json" \
+              --chunks "out/chunks_${TAG}" \
+              --audio "out/audio" \
+              --out "out/release" \
+              --aspect "$ASPECT"
+            node pipeline/06_qa_gate.mjs \
+              "out/release/${{ inputs.episode_id }}_${TAG}.mp4" \
+              --aspect "$ASPECT"
+          done
+
+      - name: Publish final MP4s & youtube_meta.txt to GitHub Releases (2 GiB/file limit)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="ep-${{ inputs.episode_id }}-${{ github.run_number }}"
+          gh release delete "$TAG_NAME" --yes || true
+          gh release create "$TAG_NAME" out/release/*.mp4 out/release/youtube_meta.txt \
+            --title "TechPulse: ${{ inputs.episode_id }} (${{ inputs.mode }}, run #${{ github.run_number }})" \
+            --notes-file out/release/youtube_meta.txt \
+            --latest=false

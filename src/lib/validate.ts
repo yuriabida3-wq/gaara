@@ -1,0 +1,373 @@
+import {
+  BANNED_INTRO_PHRASES,
+  type Episode,
+  type ValidationIssue,
+  type ValidationReport,
+} from '../types/episode.ts';
+
+export const ALLOWED_SCENE_TYPES = new Set([
+  'hook_slam',
+  'vs_battle',
+  'big_stat',
+  'bench_race',
+  'headline_zoom',
+  'terminal_demo',
+  'tweet_card',
+  'evidence_pan',
+  'timeline_node',
+  'chapter_bumper',
+]);
+
+export function sanitizeUrl(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    if (trimmed.startsWith('data:image/')) {
+      return trimmed;
+    }
+    return '';
+  }
+}
+
+export function validateEpisode(episode: Episode): ValidationReport {
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+
+  if (!episode || typeof episode !== 'object') {
+    return {
+      valid: false,
+      errors: [{ level: 'error', code: 'INVALID_ROOT', message: 'Episode must be a JSON object.' }],
+      warnings: [],
+      stats: {
+        scene_count: 0,
+        total_duration_sec: 0,
+        unique_scene_types: 0,
+        short_tagged_count: 0,
+        source_count: 0,
+        has_caveat_scene: false,
+        hook_duration_sec: 0,
+        max_consecutive_same_type: 0,
+      },
+    };
+  }
+
+  const sourceIds = new Set<string>();
+  const sources = Array.isArray(episode.sources) ? episode.sources : [];
+  if (sources.length === 0) {
+    errors.push({
+      level: 'error',
+      code: 'NO_SOURCES',
+      message: 'Add at least one verified source in sources[] to satisfy anti-hallucination checks.',
+    });
+  }
+  for (const s of sources) {
+    if (!s.id || sourceIds.has(s.id)) {
+      errors.push({
+        level: 'error',
+        code: 'DUPLICATE_SOURCE_ID',
+        message: `Source ID "${s.id || '(empty)'}" is missing or duplicated.`,
+      });
+    } else {
+      sourceIds.add(s.id);
+    }
+    if (!s.url || !/^https?:\/\//.test(s.url)) {
+      warnings.push({
+        level: 'warning',
+        code: 'SOURCE_URL',
+        message: `Source "${s.id}" should use an http(s) URL.`,
+      });
+    }
+  }
+
+  const scenes = Array.isArray(episode.scenes) ? episode.scenes : [];
+  if (scenes.length < 3) {
+    errors.push({
+      level: 'error',
+      code: 'TOO_FEW_SCENES',
+      message: 'Episode must contain at least 3 scenes.',
+    });
+  }
+
+  const uniqueTypes = new Set<string>();
+  const sceneIds = new Set<string>();
+  let totalDuration = 0;
+  let shortTagged = 0;
+  let hasCaveat = false;
+  let maxConsecutive = 0;
+  let currentStreak = 0;
+  let prevType = '';
+
+  scenes.forEach((scene, idx) => {
+    totalDuration += Number(scene.duration_sec) || 0;
+    if (scene.export_short) shortTagged++;
+    if (scene.data?.caveat && scene.data.caveat.trim().length > 8) hasCaveat = true;
+    uniqueTypes.add(scene.type);
+
+    if (!scene.id || sceneIds.has(scene.id)) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_SCENE_ID',
+        scene_id: scene.id,
+        message: `Scene #${idx + 1} has a missing or duplicate id.`,
+      });
+    } else {
+      sceneIds.add(scene.id);
+    }
+
+    if (!ALLOWED_SCENE_TYPES.has(scene.type)) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_SCENE_TYPE',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" has unknown type "${scene.type}".`,
+      });
+    }
+
+    if (scene.type === prevType) {
+      currentStreak++;
+      warnings.push({
+        level: 'warning',
+        code: 'REPEATED_LAYOUT',
+        scene_id: scene.id,
+        message: `Back-to-back "${scene.type}" layout at scene "${scene.id}". Vary scene types every 5–10s.`,
+      });
+    } else {
+      currentStreak = 1;
+      prevType = scene.type;
+    }
+    if (currentStreak > maxConsecutive) maxConsecutive = currentStreak;
+
+    if (!scene.duration_sec || scene.duration_sec < 1.5 || scene.duration_sec > 45) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_DURATION',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" duration_sec (${scene.duration_sec}) must be between 1.5 and 45.`,
+      });
+    }
+
+    // Source grounding check (all non-bumper scenes)
+    if (scene.type !== 'chapter_bumper') {
+      const ids = Array.isArray(scene.source_ids) ? scene.source_ids : [];
+      if (ids.length === 0) {
+        errors.push({
+          level: 'error',
+          code: 'MISSING_SOURCE',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" (${scene.type}) must cite at least one source_id.`,
+        });
+      }
+      for (const sid of ids) {
+        if (!sourceIds.has(sid)) {
+          errors.push({
+            level: 'error',
+            code: 'UNKNOWN_SOURCE',
+            scene_id: scene.id,
+            message: `Scene "${scene.id}" cites unknown source_id "${sid}".`,
+          });
+        }
+      }
+    }
+
+    // Banned intro fluff check on opening scenes
+    const lowerNarr = (scene.narration || '').toLowerCase();
+    if (idx <= 1) {
+      for (const phrase of BANNED_INTRO_PHRASES) {
+        if (lowerNarr.includes(phrase)) {
+          errors.push({
+            level: 'error',
+            code: 'BANNED_INTRO',
+            scene_id: scene.id,
+            message: `Opening scene "${scene.id}" uses banned intro phrase "${phrase}". Open straight into stakes.`,
+          });
+        }
+      }
+    }
+
+    if (!scene.voice_style || scene.voice_style.trim().length < 4) {
+      warnings.push({
+        level: 'warning',
+        code: 'MISSING_VOICE_STYLE',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" lacks voice_style acting direction for Gemini Fenrir.`,
+      });
+    }
+
+    if (!scene.data?.headline?.trim()) {
+      errors.push({
+        level: 'error',
+        code: 'MISSING_HEADLINE',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" is missing data.headline.`,
+      });
+    }
+
+    if (scene.hero_media?.url && !sanitizeUrl(scene.hero_media.url)) {
+      errors.push({
+        level: 'error',
+        code: 'UNSAFE_MEDIA_URL',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" hero_media URL must be http(s), root-relative, or data:image/.`,
+      });
+    }
+  });
+
+  const hookDuration = scenes[0]?.duration_sec || 0;
+  if (scenes[0] && scenes[0].type !== 'hook_slam') {
+    warnings.push({
+      level: 'warning',
+      code: 'HOOK_TYPE',
+      scene_id: scenes[0].id,
+      message: 'First scene is recommended to be "hook_slam" for 0–2.5s scroll-stopping retention.',
+    });
+  }
+
+  if (!hasCaveat) {
+    warnings.push({
+      level: 'warning',
+      code: 'NO_CAVEAT',
+      message: 'No honest caveat/trade-off found. Add data.caveat to strengthen original analysis compliance.',
+    });
+  }
+
+  if (episode.format === 'long' && shortTagged < 3) {
+    warnings.push({
+      level: 'warning',
+      code: 'FEW_SHORTS',
+      message: `Long-form episode has only ${shortTagged} scenes tagged export_short: true (target 3–5).`,
+    });
+  }
+
+  const thumbWords = (episode.packaging?.thumbnail_text || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  if (thumbWords > 4) {
+    warnings.push({
+      level: 'warning',
+      code: 'THUMBNAIL_LENGTH',
+      message: `thumbnail_text has ${thumbWords} words (keep <= 4 words for instant mobile readability).`,
+    });
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    stats: {
+      scene_count: scenes.length,
+      total_duration_sec: Math.round(totalDuration * 10) / 10,
+      unique_scene_types: uniqueTypes.size,
+      short_tagged_count: shortTagged,
+      source_count: sources.length,
+      has_caveat_scene: hasCaveat,
+      hook_duration_sec: hookDuration,
+      max_consecutive_same_type: maxConsecutive,
+    },
+  };
+}
+
+export function formatTimestamp(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function generateYouTubeMeta(episode: Episode): string {
+  let cursor = 0;
+  const chapters: string[] = [];
+  let lastChapter = '';
+  for (const scene of episode.scenes) {
+    const label = scene.chapter || (cursor === 0 ? 'Cold Open Hook' : '');
+    if (label && label !== lastChapter) {
+      chapters.push(`${formatTimestamp(cursor)} ${label}`);
+      lastChapter = label;
+    }
+    cursor += Number(scene.duration_sec) || 0;
+  }
+
+  const sourcesBlock = episode.sources
+    .map((s) => `- [${s.id}] ${s.publisher} — ${s.label} (${s.published_at}): ${s.url}`)
+    .join('\n');
+
+  const shortsBlock = episode.scenes
+    .filter((s) => s.export_short)
+    .map((s, i) => `${i + 1}. ${s.id} (${s.type}, ${s.duration_sec}s): ${s.data.headline}`)
+    .join('\n');
+
+  return [
+    `=== TECHPULSE STUDIO — YOUTUBE PACKAGING ===`,
+    `Episode ID: ${episode.id}`,
+    `Format: ${episode.format.toUpperCase()} | Accent: ${episode.accent}`,
+    `Estimated Runtime: ${formatTimestamp(cursor)} (${cursor.toFixed(1)}s)`,
+    episode.is_demo ? `NOTE: DEMO SAMPLE DATA — replace with verified sources before publishing.` : '',
+    ``,
+    `--- TITLE OPTIONS ---`,
+    ...episode.packaging.title_options.map((t, i) => `${i + 1}. ${t}`),
+    ``,
+    `--- THUMBNAIL TEXT (<=4 words) ---`,
+    episode.packaging.thumbnail_text,
+    ``,
+    `--- CHAPTERS ---`,
+    chapters.length ? chapters.join('\n') : '0:00 Hook',
+    ``,
+    `--- DESCRIPTION ---`,
+    episode.packaging.description,
+    ``,
+    `--- SOURCES & EVIDENCE ---`,
+    sourcesBlock,
+    ``,
+    `--- TAGGED 9:16 SHORTS EXTRACTS (${episode.scenes.filter((s) => s.export_short).length}) ---`,
+    shortsBlock || 'None tagged yet.',
+    ``,
+    `--- TAGS ---`,
+    episode.packaging.tags.join(', '),
+    ``,
+    `--- DISCLOSURE REMINDER ---`,
+    episode.packaging.ai_disclosure_note,
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
+}
+
+export function generateBriefMarkdown(episode: Episode): string {
+  return [
+    `# ${episode.title}`,
+    ``,
+    `- **Episode ID:** \`${episode.id}\``,
+    `- **Format:** \`${episode.format}\``,
+    `- **Accent Theme:** \`${episode.accent}\``,
+    `- **Topic:** ${episode.topic}`,
+    `- **Open Loop:** ${episode.open_loop || 'Not specified'}`,
+    `- **Payoff Scene:** \`${episode.payoff_scene_id || 'Not specified'}\``,
+    ``,
+    `## Verified Sources`,
+    ...episode.sources.map(
+      (s) => `- **${s.id}** (${s.publisher}, ${s.published_at}): [${s.label}](${s.url})`
+    ),
+    ``,
+    `## Scene Beat Sheet`,
+    ...episode.scenes.map(
+      (s, i) =>
+        `### ${i + 1}. \`${s.id}\` — ${s.type} (${s.duration_sec}s)${
+          s.export_short ? ' [SHORT]' : ''
+        }\n- **Headline:** ${s.data.headline}\n- **Sources:** ${
+          s.source_ids.join(', ') || 'bumper'
+        }\n- **Voice Style:** ${s.voice_style || 'default'}\n- **Narration:** ${s.narration}\n${
+          s.data.caveat ? `- **Caveat / Catch:** ${s.data.caveat}\n` : ''
+        }`
+    ),
+  ].join('\n');
+}

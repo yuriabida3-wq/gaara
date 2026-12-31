@@ -1,0 +1,616 @@
+import React, { useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  SCENE_TYPE_LABELS,
+  type Episode,
+  type EpisodeScene,
+  type SceneType,
+  type SfxCue,
+  type SourceItem,
+} from '../types/episode.ts';
+
+interface EditorTabProps {
+  episode: Episode;
+  onChange: (next: Episode) => void;
+}
+
+const SCENE_TYPES = Object.keys(SCENE_TYPE_LABELS) as SceneType[];
+const SFX_OPTIONS: SfxCue[] = ['none', 'impact', 'whoosh', 'riser', 'ping'];
+
+export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [rawMode, setRawMode] = useState(false);
+  const [rawJson, setRawJson] = useState(() => JSON.stringify(episode, null, 2));
+  const [jsonErr, setJsonErr] = useState<string | null>(null);
+
+  const safeIdx = Math.min(selectedIdx, Math.max(0, episode.scenes.length - 1));
+  const active = episode.scenes[safeIdx];
+
+  const updateScene = (idx: number, patch: Partial<EpisodeScene>) => {
+    const nextScenes = episode.scenes.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+    onChange({ ...episode, scenes: nextScenes });
+  };
+
+  const updateSceneData = (idx: number, patch: Partial<EpisodeScene['data']>) => {
+    const target = episode.scenes[idx];
+    updateScene(idx, { data: { ...target.data, ...patch } });
+  };
+
+  const toggleSourceOnScene = (idx: number, sid: string) => {
+    const cur = episode.scenes[idx].source_ids || [];
+    const next = cur.includes(sid) ? cur.filter((x) => x !== sid) : [...cur, sid];
+    updateScene(idx, { source_ids: next });
+  };
+
+  const moveScene = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= episode.scenes.length) return;
+    const copy = [...episode.scenes];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    onChange({ ...episode, scenes: copy });
+    setSelectedIdx(target);
+  };
+
+  const addScene = () => {
+    const n = episode.scenes.length + 1;
+    const newScene: EpisodeScene = {
+      id: `s${String(n).padStart(2, '0')}-new`,
+      type: 'big_stat',
+      duration_sec: 5,
+      chapter: active?.chapter || 'Analysis',
+      export_short: false,
+      voice_style: 'Crisp, measured engineering tone',
+      sfx: 'whoosh',
+      source_ids: episode.sources[0] ? [episode.sources[0].id] : [],
+      narration: 'Replace with concise, evidence-backed narration for this scene.',
+      data: {
+        eyebrow: 'NEW BEAT',
+        headline: 'KEY METRIC BREAKDOWN',
+        stat_value: 42,
+        stat_suffix: '%',
+        stat_label: 'Metric label (cite verified source)',
+        ring_percent: 42,
+      },
+    };
+    const next = [...episode.scenes, newScene];
+    onChange({ ...episode, scenes: next });
+    setSelectedIdx(next.length - 1);
+  };
+
+  const removeScene = (idx: number) => {
+    if (episode.scenes.length <= 1) return;
+    const next = episode.scenes.filter((_, i) => i !== idx);
+    onChange({ ...episode, scenes: next });
+    setSelectedIdx(Math.max(0, idx - 1));
+  };
+
+  const addSource = () => {
+    const sid = `s${episode.sources.length + 1}`;
+    const item: SourceItem = {
+      id: sid,
+      label: 'Primary Source Title',
+      publisher: 'Publisher',
+      url: 'https://example.com/source',
+      published_at: new Date().toISOString().slice(0, 10),
+    };
+    onChange({ ...episode, sources: [...episode.sources, item] });
+  };
+
+  const updateSource = (idx: number, patch: Partial<SourceItem>) => {
+    const next = episode.sources.map((s, i) => (i === idx ? { ...s, ...patch } : s));
+    onChange({ ...episode, sources: next });
+  };
+
+  const removeSource = (idx: number) => {
+    const removed = episode.sources[idx];
+    const next = episode.sources.filter((_, i) => i !== idx);
+    const nextScenes = episode.scenes.map((sc) => ({
+      ...sc,
+      source_ids: sc.source_ids.filter((id) => id !== removed.id),
+    }));
+    onChange({ ...episode, sources: next, scenes: nextScenes });
+  };
+
+  const handleImageUpload = (file: File | undefined, field: 'evidence' | 'hero') => {
+    if (!file || !active) return;
+    if (file.size > 3 * 1024 * 1024) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+      if (field === 'evidence') {
+        updateSceneData(safeIdx, { image_url: result });
+      } else {
+        updateScene(safeIdx, {
+          hero_media: { url: result, kind: 'image', blend: 'screen', alt: file.name },
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const applyRawJson = () => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (!parsed || !Array.isArray(parsed.scenes)) {
+        setJsonErr('JSON must be an episode object with a scenes[] array.');
+        return;
+      }
+      setJsonErr(null);
+      onChange(parsed as Episode);
+      setRawMode(false);
+    } catch (err) {
+      setJsonErr((err as Error).message);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-white tracking-tight">
+            Episode Editor & Evidence
+          </h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Edit headlines, stats, narration, Shorts tags, voice direction, and attach real screenshots.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a101d] border border-white/10">
+          <button
+            onClick={() => setRawMode(false)}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              !rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Visual Editor
+          </button>
+          <button
+            onClick={() => {
+              setRawJson(JSON.stringify(episode, null, 2));
+              setJsonErr(null);
+              setRawMode(true);
+            }}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              rawMode ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Raw JSON
+          </button>
+        </div>
+      </div>
+
+      {rawMode ? (
+        <div className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3">
+          <textarea
+            rows={22}
+            value={rawJson}
+            onChange={(e) => setRawJson(e.target.value)}
+            className="w-full rounded-lg bg-[#050811] border border-white/12 p-4 font-mono-num text-xs text-slate-100 leading-relaxed focus:outline-none focus:border-white/35"
+          />
+          {jsonErr && <p className="text-xs text-rose-300">{jsonErr}</p>}
+          <div className="flex justify-end">
+            <button
+              onClick={applyRawJson}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-white text-[#04060b] hover:opacity-90"
+            >
+              Apply JSON Changes
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Scene list sidebar */}
+          <aside className="lg:col-span-4 rounded-xl bg-[#0a101d] border border-white/10 p-4 flex flex-col gap-2">
+            <div className="flex items-center justify-between pb-2 border-b border-white/10 mb-1">
+              <span className="text-xs font-semibold text-slate-300">
+                Scenes ({episode.scenes.length})
+              </span>
+              <button
+                onClick={addScene}
+                className="text-xs font-medium text-white flex items-center gap-1 hover:opacity-80"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </button>
+            </div>
+            <div className="flex flex-col gap-1.5 max-h-[540px] overflow-y-auto pr-1">
+              {episode.scenes.map((sc, idx) => (
+                <button
+                  key={sc.id}
+                  onClick={() => setSelectedIdx(idx)}
+                  className={`w-full text-left rounded-lg px-3 py-2.5 border transition-colors ${
+                    idx === safeIdx
+                      ? 'bg-white/10 border-white/35 text-white'
+                      : 'bg-[#060a12] border-white/5 text-slate-300 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono-num text-slate-400">
+                      {String(idx + 1).padStart(2, '0')} · {sc.duration_sec}s
+                    </span>
+                    <span className="font-mono-num text-[11px] text-slate-400">
+                      {SCENE_TYPE_LABELS[sc.type]}
+                      {sc.export_short ? ' · 9:16' : ''}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium mt-1 truncate">{sc.data.headline}</div>
+                </button>
+              ))}
+            </div>
+          </aside>
+
+          {/* Active scene form */}
+          {active && (
+            <div className="lg:col-span-8 flex flex-col gap-5">
+              <div className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                  <div className="text-sm font-semibold text-white">
+                    Scene {safeIdx + 1}: <span className="font-mono-num text-slate-300">{active.id}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => moveScene(safeIdx, -1)}
+                      disabled={safeIdx === 0}
+                      className="w-8 h-8 rounded-md border border-white/12 flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-35"
+                      aria-label="Move scene up"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => moveScene(safeIdx, 1)}
+                      disabled={safeIdx === episode.scenes.length - 1}
+                      className="w-8 h-8 rounded-md border border-white/12 flex items-center justify-center text-slate-300 hover:text-white disabled:opacity-35"
+                      aria-label="Move scene down"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => removeScene(safeIdx)}
+                      disabled={episode.scenes.length <= 1}
+                      className="w-8 h-8 rounded-md border border-rose-500/30 flex items-center justify-center text-rose-300 hover:bg-rose-500/10 disabled:opacity-35"
+                      aria-label="Delete scene"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-slate-400 mb-1">Scene template</label>
+                    <select
+                      value={active.type}
+                      onChange={(e) => updateScene(safeIdx, { type: e.target.value as SceneType })}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    >
+                      {SCENE_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {SCENE_TYPE_LABELS[t]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Duration (sec)</label>
+                    <input
+                      type="number"
+                      min={1.5}
+                      max={45}
+                      step={0.1}
+                      value={active.duration_sec}
+                      onChange={(e) =>
+                        updateScene(safeIdx, { duration_sec: Math.max(1.5, parseFloat(e.target.value) || 4) })
+                      }
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm font-mono-num text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Cut SFX</label>
+                    <select
+                      value={active.sfx || 'none'}
+                      onChange={(e) => updateScene(safeIdx, { sfx: e.target.value as SfxCue })}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    >
+                      {SFX_OPTIONS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Eyebrow label</label>
+                    <input
+                      type="text"
+                      value={active.data.eyebrow || ''}
+                      onChange={(e) => updateSceneData(safeIdx, { eyebrow: e.target.value })}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Chapter name</label>
+                    <input
+                      type="text"
+                      value={active.chapter || ''}
+                      onChange={(e) => updateScene(safeIdx, { chapter: e.target.value })}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Headline</label>
+                  <input
+                    type="text"
+                    value={active.data.headline}
+                    onChange={(e) => updateSceneData(safeIdx, { headline: e.target.value })}
+                    className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Subline / supporting text</label>
+                  <input
+                    type="text"
+                    value={active.data.subline || ''}
+                    onChange={(e) => updateSceneData(safeIdx, { subline: e.target.value })}
+                    className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Narration script</label>
+                  <textarea
+                    rows={3}
+                    value={active.narration}
+                    onChange={(e) => updateScene(safeIdx, { narration: e.target.value })}
+                    className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white leading-relaxed"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Voice style (Gemini Fenrir direction)
+                    </label>
+                    <input
+                      type="text"
+                      value={active.voice_style || ''}
+                      onChange={(e) => updateScene(safeIdx, { voice_style: e.target.value })}
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Honest caveat / catch (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={active.data.caveat || ''}
+                      onChange={(e) => updateSceneData(safeIdx, { caveat: e.target.value })}
+                      placeholder="Show the trade-off..."
+                      className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                    />
+                  </div>
+                </div>
+
+                {active.type === 'big_stat' && (
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Stat number</label>
+                      <input
+                        type="number"
+                        value={active.data.stat_value ?? 0}
+                        onChange={(e) =>
+                          updateSceneData(safeIdx, { stat_value: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm font-mono-num text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Suffix</label>
+                      <input
+                        type="text"
+                        value={active.data.stat_suffix || ''}
+                        onChange={(e) => updateSceneData(safeIdx, { stat_suffix: e.target.value })}
+                        className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Ring % (0-100)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={active.data.ring_percent ?? 0}
+                        onChange={(e) =>
+                          updateSceneData(safeIdx, { ring_percent: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-sm font-mono-num text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Evidence Screenshot & Blender Hero Media Slot */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Evidence screenshot URL (for evidence_pan)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={active.data.image_url || ''}
+                        onChange={(e) => updateSceneData(safeIdx, { image_url: e.target.value })}
+                        placeholder="https://... or upload"
+                        className="flex-1 min-w-0 rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                      />
+                      <label className="px-3 py-2 rounded-lg border border-white/15 text-xs text-slate-200 hover:bg-white/5 cursor-pointer flex items-center gap-1 shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleImageUpload(e.target.files?.[0], 'evidence')}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Hero backdrop media URL (WebM / Image)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={active.hero_media?.url || ''}
+                        onChange={(e) =>
+                          updateScene(safeIdx, {
+                            hero_media: e.target.value
+                              ? {
+                                  url: e.target.value,
+                                  kind: e.target.value.endsWith('.webm') ? 'video' : 'image',
+                                  blend: 'screen',
+                                }
+                              : undefined,
+                          })
+                        }
+                        placeholder="https://... (.webm / .png)"
+                        className="flex-1 min-w-0 rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                      />
+                      <label className="px-3 py-2 rounded-lg border border-white/15 text-xs text-slate-200 hover:bg-white/5 cursor-pointer flex items-center gap-1 shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleImageUpload(e.target.files?.[0], 'hero')}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Shorts flag + Source citations */}
+                <div className="flex flex-col gap-3 pt-2 border-t border-white/10">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(active.export_short)}
+                        onChange={(e) => updateScene(safeIdx, { export_short: e.target.checked })}
+                        className="rounded border-white/20"
+                      />
+                      Tag scene for auto 9:16 Short extraction
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-slate-400">Sources:</span>
+                      {episode.sources.map((src) => {
+                        const checked = active.source_ids.includes(src.id);
+                        return (
+                          <button
+                            key={src.id}
+                            type="button"
+                            onClick={() => toggleSourceOnScene(safeIdx, src.id)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-mono-num border transition-colors ${
+                              checked
+                                ? 'bg-white/15 border-white/40 text-white'
+                                : 'bg-[#050811] border-white/10 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {src.id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {active.export_short && (
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Short hook banner (shown for first 2 seconds on 9:16 Short)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={90}
+                        value={active.short_hook || ''}
+                        onChange={(e) => updateScene(safeIdx, { short_hook: e.target.value })}
+                        placeholder="e.g. Watch the benchmark flip at batch 64"
+                        className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sources Manager */}
+              <div className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-white">Verified Sources Registry</h2>
+                  <button
+                    onClick={addSource}
+                    className="text-xs font-medium text-white flex items-center gap-1 hover:opacity-80"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Source
+                  </button>
+                </div>
+                <div className="flex flex-col gap-2.5">
+                  {episode.sources.map((src, idx) => (
+                    <div
+                      key={`${src.id}-${idx}`}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                    >
+                      <input
+                        type="text"
+                        value={src.id}
+                        onChange={(e) => updateSource(idx, { id: e.target.value })}
+                        className="sm:col-span-2 rounded-lg bg-[#050811] border border-white/12 px-2.5 py-1.5 text-xs font-mono-num text-white"
+                        placeholder="id"
+                      />
+                      <input
+                        type="text"
+                        value={src.publisher}
+                        onChange={(e) => updateSource(idx, { publisher: e.target.value })}
+                        className="sm:col-span-3 rounded-lg bg-[#050811] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                        placeholder="Publisher"
+                      />
+                      <input
+                        type="text"
+                        value={src.label}
+                        onChange={(e) => updateSource(idx, { label: e.target.value })}
+                        className="sm:col-span-3 rounded-lg bg-[#050811] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                        placeholder="Article / Brief title"
+                      />
+                      <input
+                        type="url"
+                        value={src.url}
+                        onChange={(e) => updateSource(idx, { url: e.target.value })}
+                        className="sm:col-span-3 rounded-lg bg-[#050811] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                        placeholder="https://..."
+                      />
+                      <button
+                        onClick={() => removeSource(idx)}
+                        className="sm:col-span-1 h-8 rounded-lg border border-rose-500/25 flex items-center justify-center text-rose-300 hover:bg-rose-500/10"
+                        aria-label="Remove source"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

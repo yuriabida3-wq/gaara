@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+/**
+ * TechPulse Studio — Pipeline 01: Episode Validator & Retention Linter
+ * Usage: node pipeline/01_validate.mjs episodes/<id>/episode.json
+ */
+import fs from 'fs';
+import path from 'path';
+
+const ALLOWED_TYPES = new Set([
+  'hook_slam',
+  'vs_battle',
+  'big_stat',
+  'bench_race',
+  'headline_zoom',
+  'terminal_demo',
+  'tweet_card',
+  'evidence_pan',
+  'timeline_node',
+  'chapter_bumper',
+]);
+
+const BANNED_INTROS = [
+  'welcome back',
+  'hey guys',
+  'in this video',
+  "what's up everyone",
+  'before we get started',
+  'smash that like',
+];
+
+const epPath = process.argv[2];
+if (!epPath) {
+  console.error('Usage: node pipeline/01_validate.mjs <path-to-episode.json>');
+  process.exit(1);
+}
+
+const resolved = path.resolve(process.cwd(), epPath);
+if (!fs.existsSync(resolved)) {
+  console.error(`File not found: ${resolved}`);
+  process.exit(1);
+}
+
+const episode = JSON.parse(fs.readFileSync(resolved, 'utf-8'));
+const errors = [];
+const warnings = [];
+
+for (const field of ['id', 'title', 'slug', 'topic', 'format', 'accent', 'sources', 'packaging', 'scenes']) {
+  if (!(field in episode)) errors.push(`Missing required root field "${field}"`);
+}
+
+if (!['short', 'long'].includes(episode.format)) {
+  errors.push(`Invalid format "${episode.format}" (expected "short" | "long")`);
+}
+if (!['cyan', 'red', 'amber', 'violet'].includes(episode.accent)) {
+  errors.push(`Invalid accent "${episode.accent}"`);
+}
+
+const sourceIds = new Set();
+if (!Array.isArray(episode.sources) || episode.sources.length === 0) {
+  errors.push('sources[] must contain at least one verified source.');
+} else {
+  for (const s of episode.sources) {
+    if (!s.id || sourceIds.has(s.id)) {
+      errors.push(`Duplicate or empty source id "${s.id}"`);
+    }
+    sourceIds.add(s.id);
+    if (!s.url || !/^https?:\/\//.test(s.url)) {
+      warnings.push(`Source "${s.id}" should use an http(s) URL.`);
+    }
+  }
+}
+
+const sceneIds = new Set();
+const typesUsed = new Set();
+let prevType = '';
+let hasCaveat = false;
+let shortCount = 0;
+let totalDuration = 0;
+
+if (!Array.isArray(episode.scenes) || episode.scenes.length < 3) {
+  errors.push('scenes[] must have at least 3 scenes.');
+} else {
+  episode.scenes.forEach((sc, i) => {
+    totalDuration += Number(sc.duration_sec) || 0;
+    if (sc.export_short) shortCount++;
+    if (sc.data?.caveat && sc.data.caveat.trim().length > 8) hasCaveat = true;
+    typesUsed.add(sc.type);
+
+    if (!sc.id || sceneIds.has(sc.id)) {
+      errors.push(`Scene #${i + 1} missing or duplicate id "${sc.id}"`);
+    }
+    sceneIds.add(sc.id);
+
+    if (!ALLOWED_TYPES.has(sc.type)) {
+      errors.push(`Scene "${sc.id}" uses unknown type "${sc.type}"`);
+    }
+
+    if (sc.type === prevType) {
+      warnings.push(`Scene "${sc.id}" repeats previous layout "${sc.type}" back-to-back.`);
+    }
+    prevType = sc.type;
+
+    if (!Number.isFinite(sc.duration_sec) || sc.duration_sec < 1.5 || sc.duration_sec > 45) {
+      errors.push(`Scene "${sc.id}" duration_sec must be between 1.5 and 45.`);
+    }
+
+    if (sc.type !== 'chapter_bumper') {
+      if (!Array.isArray(sc.source_ids) || sc.source_ids.length === 0) {
+        errors.push(`Scene "${sc.id}" (${sc.type}) missing source_ids citation.`);
+      } else {
+        for (const sid of sc.source_ids) {
+          if (!sourceIds.has(sid)) {
+            errors.push(`Scene "${sc.id}" cites unknown source_id "${sid}"`);
+          }
+        }
+      }
+    }
+
+    if (i <= 1) {
+      const lower = (sc.narration || '').toLowerCase();
+      for (const phrase of BANNED_INTROS) {
+        if (lower.includes(phrase)) {
+          errors.push(`Opening scene "${sc.id}" uses banned intro phrase "${phrase}".`);
+        }
+      }
+    }
+
+    if (!sc.data?.headline?.trim()) {
+      errors.push(`Scene "${sc.id}" missing data.headline.`);
+    }
+    if (!sc.voice_style?.trim()) {
+      warnings.push(`Scene "${sc.id}" missing voice_style direction.`);
+    }
+    if (sc.hero_media?.url && !/^(https?:\/\/|\/|data:image\/)/.test(sc.hero_media.url)) {
+      errors.push(`Scene "${sc.id}" has unsafe hero_media.url scheme.`);
+    }
+  });
+}
+
+if (!hasCaveat) {
+  warnings.push('No caveat/trade-off found (data.caveat). Add one to show original analysis.');
+}
+if (episode.format === 'long' && shortCount < 3) {
+  warnings.push(`Long-form episode has ${shortCount} scenes tagged export_short (target 3-5).`);
+}
+const thumbWords = (episode.packaging?.thumbnail_text || '').trim().split(/\s+/).filter(Boolean).length;
+if (thumbWords > 4) {
+  warnings.push(`thumbnail_text has ${thumbWords} words (keep <= 4).`);
+}
+
+console.log(`=== Validation Summary: ${episode.id} ===`);
+console.log(
+  `Scenes: ${episode.scenes?.length || 0} | Duration: ${totalDuration.toFixed(1)}s | Variety: ${typesUsed.size}/10 | Shorts: ${shortCount} | Sources: ${sourceIds.size}`
+);
+
+for (const w of warnings) console.warn(`  [WARN]  ${w}`);
+for (const e of errors) console.error(`  [ERROR] ${e}`);
+
+if (errors.length > 0) {
+  console.error(`\nFAILED with ${errors.length} error(s).`);
+  process.exit(1);
+}
+console.log(`\nPASSED (${warnings.length} warning(s)).`);

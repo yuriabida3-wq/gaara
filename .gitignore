@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+out/
+renders/
+coverage/
+.cache*
+*.mp4
+*.wav
+*.mp3
+*.log
+.DS_Store
+.env*
+!.env.example
