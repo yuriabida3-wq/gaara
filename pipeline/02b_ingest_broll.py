@@ -326,14 +326,7 @@ def generate_gemini_edl(
         from google import genai  # type: ignore
 
         client = genai.Client(api_key=api_key)
-        # Analyze primary source video (most concise, fast, quota-friendly)
-        primary = source_videos[0]
-        shots = shots_map.get(primary.name, [])
-        if not shots:
-            return {}
-
-        uploaded = client.files.upload(file=str(primary))
-        # Build scene digest for the editor prompt
+        # Analyze up to 2 primary source videos (keeps latency & quota balanced)
         candidates = [
             {
                 "id": s["id"],
@@ -342,17 +335,35 @@ def generate_gemini_edl(
                 "headline": s.get("data", {}).get("headline", ""),
             }
             for s in episode.get("scenes", [])
-            if s.get("type") != "chapter_bumper" and not s.get("footage_clip")
+            if s.get("type") != "chapter_bumper"
+            and (
+                not s.get("footage_clip")
+                or "optimus-reel.mp4" in str((s.get("footage_clip") or {}).get("source_file", ""))
+                or "calibration" in str((s.get("footage_clip") or {}).get("license_note", "")).lower()
+            )
         ][:10]
         if not candidates:
             return {}
 
-        shot_text = "\n".join(f"  - Shot {i}: {a:.2f}s to {b:.2f}s ({b-a:.2f}s)" for i, (a, b) in enumerate(shots[:40]))
-        prompt = f"""You are a documentary video editor picking transformative B-roll cuts for Fair Use commentary.
-Given the uploaded video "{primary.name}" and its clean shot boundaries:
+        cleaned: dict[str, dict[str, Any]] = {}
+        target_videos = source_videos[:2]
+        per_vid_cap = max(2, min(4, 5 // max(1, len(target_videos))))
+
+        for vid in target_videos:
+            shots = shots_map.get(vid.name, [])
+            if not shots:
+                continue
+            remaining = [c for c in candidates if c["id"] not in cleaned]
+            if not remaining:
+                break
+
+            uploaded = client.files.upload(file=str(vid))
+            shot_text = "\n".join(f"  - Shot {i}: {a:.2f}s to {b:.2f}s ({b-a:.2f}s)" for i, (a, b) in enumerate(shots[:40]))
+            prompt = f"""You are a documentary video editor picking transformative B-roll cuts for Fair Use commentary.
+Given the uploaded video "{vid.name}" and its clean shot boundaries:
 {shot_text}
 
-Pick the single BEST non-overlapping moment for up to 5 of the scenes below (leave other scenes graphic-only so external footage stays under 35% of runtime!).
+Pick the single BEST non-overlapping moment for up to {per_vid_cap} of the scenes below.
 Rules:
 - Every clip MUST be between 1.8 and 3.8 seconds long and stay strictly inside ONE shot boundary.
 - Never pick the same timestamp twice.
@@ -360,7 +371,7 @@ Rules:
 - Choose display_mode: "spotlight_card" (default safe framing), "split_compare" (for comparisons/benchmarks), or "punch_cutaway" (for action beats).
 
 Scenes:
-{json.dumps(candidates, indent=2)}
+{json.dumps(remaining, indent=2)}
 
 Return ONLY a JSON object mapping scene_id -> {{
   "start_sec": number,
@@ -371,44 +382,44 @@ Return ONLY a JSON object mapping scene_id -> {{
   "reason": string
 }}"""
 
-        resp = client.interactions.create(
-            model="gemini-helium",
-            input=[
-                {"type": "video", "uri": uploaded.uri, "mime_type": "video/mp4"},
-                {"type": "text", "text": prompt},
-            ],
-            response_format={"type": "text", "mime_type": "application/json"},
-            store=False,
-        )
-        raw = (getattr(resp, "output_text", "") or "").strip()
-        parsed = json.loads(raw) if raw else {}
-        if isinstance(parsed, dict):
-            # Attach source filename + enforce hard 3.8s safety clamp
-            cleaned: dict[str, dict[str, Any]] = {}
-            for sid, item in parsed.items():
-                if not isinstance(item, dict):
-                    continue
-                st = max(0.0, float(item.get("start_sec", 0)))
-                en = float(item.get("end_sec", st + 2.5))
-                if en <= st:
-                    continue
-                en = min(en, st + MAX_AUTO_CLIP_SEC)
-                if en - st < 1.2:
-                    continue
-                cleaned[sid] = {
-                    "source_file": primary.name,
-                    "start_sec": round(st, 2),
-                    "end_sec": round(en, 2),
-                    "display_mode": item.get("display_mode") if item.get("display_mode") in ("spotlight_card", "split_compare", "punch_cutaway") else "spotlight_card",
-                    "crop_focus": item.get("crop_focus") if item.get("crop_focus") in ("auto_track", "center", "left", "right", "top") else "auto_track",
-                    "callout_label": str(item.get("callout_label") or "")[:60],
-                    "source_label": f"Excerpt: {primary.stem}",
-                    "muted": True,
-                    "license_note": "Auto-selected transformative commentary excerpt",
-                }
+            resp = client.interactions.create(
+                model="gemini-helium",
+                input=[
+                    {"type": "video", "uri": uploaded.uri, "mime_type": "video/mp4"},
+                    {"type": "text", "text": prompt},
+                ],
+                response_format={"type": "text", "mime_type": "application/json"},
+                store=False,
+            )
+            raw = (getattr(resp, "output_text", "") or "").strip()
+            parsed = json.loads(raw) if raw else {}
+            if isinstance(parsed, dict):
+                for sid, item in parsed.items():
+                    if sid in cleaned or not isinstance(item, dict):
+                        continue
+                    st = max(0.0, float(item.get("start_sec", 0)))
+                    en = float(item.get("end_sec", st + 2.5))
+                    if en <= st:
+                        continue
+                    en = min(en, st + MAX_AUTO_CLIP_SEC)
+                    if en - st < 1.2:
+                        continue
+                    cleaned[sid] = {
+                        "source_file": vid.name,
+                        "start_sec": round(st, 2),
+                        "end_sec": round(en, 2),
+                        "display_mode": item.get("display_mode") if item.get("display_mode") in ("spotlight_card", "split_compare", "punch_cutaway") else "spotlight_card",
+                        "crop_focus": item.get("crop_focus") if item.get("crop_focus") in ("auto_track", "center", "left", "right", "top") else "auto_track",
+                        "callout_label": str(item.get("callout_label") or "")[:60],
+                        "source_label": f"Official Press Clip ({vid.stem})",
+                        "muted": True,
+                        "license_note": "Auto-selected transformative commentary excerpt",
+                    }
+
+        if cleaned:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cleaned, indent=2), "utf-8")
-            print(f"[footage] Gemini EDL selected {len(cleaned)} transformative clips.")
+            print(f"[footage] Gemini EDL selected {len(cleaned)} transformative clips across {len(target_videos)} video(s).")
             return cleaned
     except Exception as exc:
         print(f"[footage] Gemini EDL skipped ({exc}). Using shot boundaries / explicit clips only.")
@@ -441,13 +452,28 @@ def main() -> None:
     cache_dir = Path(args.cache).resolve()
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    source_videos: list[Path] = []
-    if sources_dir.exists():
-        source_videos = sorted(p for p in sources_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS)
+    # Discover source videos in BOTH episodes/<id>/assets/sources/ AND episodes/<id>/ (root upload convenience)
+    discovered: list[Path] = []
+    for scan_dir in (sources_dir, ep_dir):
+        if scan_dir.exists():
+            discovered.extend(
+                sorted(p for p in scan_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS)
+            )
+    seen_resolved: set[Path] = set()
+    unique_videos: list[Path] = []
+    for p in discovered:
+        rp = p.resolve()
+        if rp not in seen_resolved:
+            seen_resolved.add(rp)
+            unique_videos.append(p)
 
+    # Separate real uploaded clips from synthetic calibration reels so user uploads always win
+    real_videos = [p for p in unique_videos if p.name.lower() != "optimus-reel.mp4"]
+    source_videos = real_videos if real_videos else unique_videos
+
+    shots_map: dict[str, list[tuple[float, float]]] = {}
     edl_auto: dict[str, dict[str, Any]] = {}
     if args.mode == "auto" and source_videos:
-        shots_map: dict[str, list[tuple[float, float]]] = {}
         sig_parts = []
         for v in source_videos:
             sig_parts.append(f"{v.name}:{file_sha1(v)}")
@@ -456,12 +482,52 @@ def main() -> None:
         edl_key = hashlib.sha1((episode.get("id", "ep") + "|" + "|".join(sig_parts)).encode("utf-8")).hexdigest()[:12]
         edl_auto = generate_gemini_edl(source_videos, episode, shots_map, cache_dir / f"edl_{edl_key}.json")
 
+    def is_calibration_slot(fc_obj: dict[str, Any] | None) -> bool:
+        if not fc_obj:
+            return False
+        sf = str(fc_obj.get("source_file", "")).lower()
+        ln = str(fc_obj.get("license_note", "")).lower()
+        return "optimus-reel.mp4" in sf or "calibration" in ln or "synthetic" in ln
+
+    real_vid_cursor = 0
+    shot_cursor_by_vid: dict[str, int] = {}
+
     manifest_scenes: dict[str, Any] = {}
     for sc in episode.get("scenes", []):
         sid = sc.get("id")
         if not sid:
             continue
-        fc = sc.get("footage_clip") or edl_auto.get(sid)
+        explicit_fc = sc.get("footage_clip")
+        use_real_override = bool(real_videos) and is_calibration_slot(explicit_fc) and args.mode == "auto"
+        if use_real_override:
+            if sid in edl_auto:
+                fc = {
+                    **explicit_fc,
+                    **edl_auto[sid],
+                    "display_mode": explicit_fc.get("display_mode") or edl_auto[sid].get("display_mode", "spotlight_card"),
+                }
+            else:
+                # Deterministic round-robin across all uploaded real videos & distinct shots
+                chosen_vid = real_videos[real_vid_cursor % len(real_videos)]
+                real_vid_cursor += 1
+                v_shots = shots_map.get(chosen_vid.name) or [(0.5, 3.8)]
+                s_idx = shot_cursor_by_vid.get(chosen_vid.name, 0)
+                shot_cursor_by_vid[chosen_vid.name] = s_idx + 1
+                a, b = v_shots[s_idx % len(v_shots)]
+                mid = (a + b) / 2.0
+                slice_len = min(MAX_AUTO_CLIP_SEC, max(MIN_AUTO_CLIP_SEC, b - a))
+                st = max(0.0, round(mid - slice_len / 2.0, 2))
+                en = round(st + slice_len, 2)
+                fc = {
+                    **explicit_fc,
+                    "source_file": str(chosen_vid),
+                    "start_sec": st,
+                    "end_sec": en,
+                    "source_label": f"Official Press Clip ({chosen_vid.stem})",
+                    "license_note": f"Auto-sliced from uploaded {chosen_vid.name}",
+                }
+        else:
+            fc = explicit_fc or edl_auto.get(sid)
         if not fc:
             continue
 
@@ -503,10 +569,11 @@ def main() -> None:
             if not src_path:
                 continue
         else:
-            # Resolve relative to assets/sources/ (basename first so drop-in press clips override public demo reels)
+            # Resolve relative to assets/sources/ AND ep_dir root so direct GitHub uploads work anywhere in the episode folder
             base_name = Path(raw_file).name
             candidates = [
                 sources_dir / base_name,
+                ep_dir / base_name,
                 sources_dir / raw_file,
                 assets_dir / raw_file,
                 ep_dir / raw_file,

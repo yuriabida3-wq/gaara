@@ -791,7 +791,7 @@ function main() {
           )}" alt="${esc(scene.hero_media.alt || scene.data?.headline)}" />`;
     heroMediaHtml = `${mediaTag}<div class="tp-broll-scrim"></div>`;
   } else if (autoBgFile) {
-    const bgOpacity = model3dType || (footageSrc && footageMode !== 'punch_cutaway') ? '0.28' : '0.46';
+    const bgOpacity = model3dType || (footageSrc && footageMode !== 'punch_cutaway') ? '0.42' : '0.62';
     const mediaTag = autoBgIsVideo
       ? `<video class="tp-auto-broll" src="./${esc(autoBgFile)}" muted loop autoplay playsinline style="opacity:${bgOpacity};"></video>`
       : `<img class="tp-auto-broll" src="./${esc(autoBgFile)}" alt="" style="opacity:${bgOpacity};" />`;

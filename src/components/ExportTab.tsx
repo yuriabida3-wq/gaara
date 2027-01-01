@@ -281,13 +281,37 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
       <div className="lg:col-span-6 flex flex-col gap-5">
         <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3.5">
           <div>
-            <h2 className="text-base font-semibold text-white">Easy Cloud Render (No Terminal Needed)</h2>
+            <h2 className="text-base font-semibold text-white">Manage Without AI Studio (Permanent Setup)</h2>
             <p className="text-xs text-slate-400 mt-1">
-              After saving your episode and syncing to GitHub, follow these 3 direct links:
+              Bookmark your standalone dashboard at{' '}
+              <a
+                href="https://yuriabida3-wq.github.io/gaara/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-emerald-300 underline hover:text-emerald-200"
+              >
+                yuriabida3-wq.github.io/gaara
+              </a>{' '}
+              (enable once in GitHub Settings → Pages → Source: GitHub Actions). Run your channel anytime using these direct links:
             </p>
           </div>
 
           <div className="flex flex-col gap-2.5 text-xs">
+            <a
+              href="https://github.com/yuriabida3-wq/gaara/actions/workflows/new-episode.yml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg bg-[#050811] border border-white/12 hover:border-white/35 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white">0. Create a Brand-New Episode (Optional)</div>
+                <div className="text-slate-400 mt-0.5">
+                  Run <span className="text-white">Create New Episode</span> on GitHub with any topic + notes — builds &amp; commits a new <span className="font-mono-num text-slate-200">episode.json</span> automatically
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
+            </a>
+
             <a
               href={`https://github.com/yuriabida3-wq/gaara/tree/main/episodes`}
               target="_blank"
@@ -297,7 +321,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               <div>
                 <div className="font-semibold text-white">1. Sync or Upload Custom Footage on GitHub</div>
                 <div className="text-slate-400 mt-0.5">
-                  Clips uploaded in <span className="text-white">Editor → Upload MP4</span> save into <span className="font-mono-num text-slate-200">episodes/{episode.id}/assets/sources/</span> — push changes or upload directly on GitHub
+                  Upload MP4s in <span className="text-white">Editor → Upload MP4</span> or drag them on GitHub straight into <span className="font-mono-num text-slate-200">episodes/{episode.id}/</span> (or <span className="font-mono-num text-slate-200">assets/sources/</span>)
                 </div>
               </div>
               <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
@@ -312,7 +336,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               <div>
                 <div className="font-semibold text-white">2. Start Cloud MP4 Render</div>
                 <div className="text-slate-400 mt-0.5">
-                  Click <span className="text-white">Run workflow</span> → type <span className="font-mono-num text-emerald-300">{episode.id}</span> → pick <span className="font-mono-num text-slate-200">footage_mode: auto</span>
+                  Click <span className="text-white">Run workflow</span> → type <span className="font-mono-num text-emerald-300">{episode.id}</span> → leave <span className="font-mono-num text-slate-200">media_mode: auto</span> &amp; <span className="font-mono-num text-slate-200">footage_mode: auto</span>
                 </div>
               </div>
               <ExternalLink className="w-4 h-4 shrink-0" style={{ color: pal.hex }} />

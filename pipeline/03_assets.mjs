@@ -41,6 +41,8 @@ const STOP_WORDS = new Set([
   'our', 'its', 'out', 'all', 'any', 'new', 'now', 'one', 'two', 'three', 'first', 'second',
   'next', 'real', 'actually', 'true', 'really', 'video', 'short', 'episode', 'chapter',
   'break', 'watch', 'look', 'see', 'shows', 'show', 'data', 'news', 'today', 'works',
+  'cold', 'open', 'mistake', 'catch', 'honest', 'take', 'reality', 'strip', 'hype',
+  'bumper', 'test', 'demo', 'review', 'proof', 'uncut', 'versus', 'actually', 'things',
 ]);
 
 // Official 20 lowercase Pixabay category values mapped from scene text
@@ -132,13 +134,56 @@ function writeDiskCache(cacheDir, key, items) {
   }
 }
 
-async function fetchJson(url, extraHeaders = {}) {
-  const resp = await fetch(url, {
-    signal: AbortSignal.timeout(12000),
+const USER_AGENT =
+  'TechPulseStudio/5.0 (https://github.com/yuriabida3-wq/gaara; render-bot@techpulsestudio.org)';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let lastWikimediaCallAt = 0;
+let openverseBlocked = false;
+
+async function throttleHost(url) {
+  if (/wikimedia\.org/i.test(url)) {
+    const wait = Math.max(0, 350 - (Date.now() - lastWikimediaCallAt));
+    if (wait > 0) await sleep(wait);
+    lastWikimediaCallAt = Date.now();
+  }
+}
+
+async function fetchWithRetry(url, opts = {}, attempts = 2) {
+  for (let i = 0; i < attempts; i++) {
+    await throttleHost(url);
+    const resp = await fetch(url, {
+      ...opts,
+      headers: {
+        'User-Agent': USER_AGENT,
+        ...(opts.headers || {}),
+      },
+    });
+    if (resp.status === 429 || resp.status === 503) {
+      if (/openverse\.org/i.test(url)) {
+        openverseBlocked = true;
+        return resp;
+      }
+      const ra = Number(resp.headers.get('retry-after') || 0);
+      const backoffMs = Math.min(2500, Math.max(800 * (i + 1), ra * 1000));
+      await sleep(backoffMs);
+      continue;
+    }
+    return resp;
+  }
+  return fetch(url, {
+    ...opts,
     headers: {
-      'User-Agent': 'TechPulseStudio/5.0 (media selector)',
-      ...extraHeaders,
+      'User-Agent': USER_AGENT,
+      ...(opts.headers || {}),
     },
+  });
+}
+
+async function fetchJson(url, extraHeaders = {}) {
+  const resp = await fetchWithRetry(url, {
+    signal: AbortSignal.timeout(9000),
+    headers: extraHeaders,
   });
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status} for ${url}`);
@@ -150,9 +195,10 @@ async function downloadMedia(url, destBase, expectedKind = 'image') {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    await throttleHost(url);
     const resp = await fetch(url, {
-      signal: AbortSignal.timeout(25000),
-      headers: { 'User-Agent': 'TechPulseStudio/5.0 (media download)' },
+      signal: AbortSignal.timeout(10000),
+      headers: { 'User-Agent': USER_AGENT },
     });
     if (!resp.ok) return null;
     const ctype = (resp.headers.get('content-type') || '').toLowerCase();
@@ -182,7 +228,9 @@ async function downloadMedia(url, destBase, expectedKind = 'image') {
   }
 }
 
-function scoreCandidate(item, preferVertical, preferVideo) {
+const JUNK_TITLE_RE = /\b(1[0-8]\d\d|19[0-4]\d|engraving|manuscript|coat of arms|stamp|logo|icon|diagram|map of|gravure|woodcut|praetorius)\b/i;
+
+function scoreCandidate(item, preferVertical, preferVideo, query = '') {
   let score = item.baseScore || 0;
   const w = Number(item.width || 0);
   const h = Number(item.height || 0);
@@ -195,6 +243,11 @@ function scoreCandidate(item, preferVertical, preferVideo) {
   }
   if (preferVideo && item.media_type === 'video') score += 30;
   if (!preferVideo && item.media_type === 'image') score += 16;
+  const titleStr = String(item.title || '').toLowerCase();
+  if (JUNK_TITLE_RE.test(titleStr)) score -= 65;
+  for (const tok of String(query || '').toLowerCase().split(/\s+/)) {
+    if (tok.length >= 3 && titleStr.includes(tok)) score += 10;
+  }
   if (item.popularity) {
     score += Math.min(35, Math.log10(item.popularity + 1) * 12);
   }
@@ -362,14 +415,14 @@ async function searchNasa(query, limit) {
 }
 
 async function searchWikimedia(query, limit) {
+  const fetchCount = Math.max(10, limit * 2);
   const url =
-    `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*` +
-    `&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${encodeURIComponent(query)}` +
+    `https://commons.wikimedia.org/w/api.php?action=query&format=json` +
+    `&generator=search&gsrnamespace=6&gsrlimit=${fetchCount}&gsrsearch=${encodeURIComponent(query)}` +
     `&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=1600`;
   const data = await fetchJson(url);
   const pages = Object.values(data?.query?.pages || {});
   return pages
-    .slice(0, limit)
     .map((p) => {
       const info = p.imageinfo?.[0] || {};
       const ext = info.extmetadata || {};
@@ -396,7 +449,84 @@ async function searchWikimedia(query, limit) {
     );
 }
 
+async function searchWikimediaVideos(query, limit) {
+  const fetchCount = Math.max(8, limit * 2);
+  const url =
+    `https://commons.wikimedia.org/w/api.php?action=query&format=json` +
+    `&generator=search&gsrnamespace=6&gsrlimit=${fetchCount}` +
+    `&gsrsearch=${encodeURIComponent(`${query} filetype:video`)}` +
+    `&prop=imageinfo&iiprop=url|mime|size|extmetadata`;
+  const data = await fetchJson(url);
+  const pages = Object.values(data?.query?.pages || {});
+  return pages
+    .map((p) => {
+      const info = p.imageinfo?.[0] || {};
+      const ext = info.extmetadata || {};
+      const stripTags = (s) => String(s || '').replace(/<[^>]+>/g, '').trim();
+      const mediaUrl = String(info.url || '');
+      const sizeBytes = Number(info.size || 0);
+      if (sizeBytes > MAX_VIDEO_BYTES) return null;
+      return {
+        source: 'Wikimedia Video',
+        media_type: 'video',
+        title: p.title || query,
+        url: mediaUrl,
+        width: info.width || 1280,
+        height: info.height || 720,
+        popularity: 50,
+        baseScore: 44,
+        author: stripTags(ext.Artist?.value) || 'Wikimedia Contributor',
+        license: stripTags(ext.LicenseShortName?.value) || 'Creative Commons (Wikimedia)',
+        license_url: stripTags(ext.LicenseUrl?.value) || info.descriptionurl || '',
+      };
+    })
+    .filter((x) => Boolean(x && x.url && /\.(mp4|webm)(\?|$)/i.test(x.url)));
+}
+
+async function searchArchiveVideos(query, limit) {
+  const qExpr = `(${query}) AND mediatype:(movies) AND (licenseurl:*publicdomain* OR licenseurl:*zero* OR licenseurl:*licenses/by/*)`;
+  const searchUrl =
+    `https://archive.org/advancedsearch.php?q=${encodeURIComponent(qExpr)}` +
+    `&fl[]=identifier,title,creator,licenseurl&rows=${Math.max(3, limit)}&page=1&output=json`;
+  const data = await fetchJson(searchUrl);
+  const docs = data?.response?.docs || [];
+  const results = [];
+  for (const doc of docs.slice(0, 3)) {
+    const id = doc.identifier;
+    if (!id) continue;
+    try {
+      const meta = await fetchJson(`https://archive.org/metadata/${encodeURIComponent(id)}/files`);
+      const files = Array.isArray(meta?.result) ? meta.result : [];
+      const mp4 = files.find(
+        (f) =>
+          f.name &&
+          /\.mp4$/i.test(f.name) &&
+          Number(f.size || 0) >= MIN_MEDIA_BYTES &&
+          Number(f.size || 0) <= MAX_VIDEO_BYTES
+      );
+      if (!mp4) continue;
+      results.push({
+        source: 'Internet Archive',
+        media_type: 'video',
+        title: doc.title || id,
+        url: `https://archive.org/download/${encodeURIComponent(id)}/${encodeURIComponent(mp4.name)}`,
+        width: 1280,
+        height: 720,
+        popularity: 45,
+        baseScore: 40,
+        author: Array.isArray(doc.creator) ? doc.creator[0] : doc.creator || 'Internet Archive Contributor',
+        license: 'Public Domain / CC-BY (Internet Archive)',
+        license_url: doc.licenseurl || `https://archive.org/details/${id}`,
+      });
+    } catch {
+      // Skip item metadata errors
+    }
+  }
+  return results;
+}
+
 async function searchOpenverse(query, limit) {
+  if (openverseBlocked) return [];
   const url =
     `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}` +
     `&page_size=${Math.max(1, Math.min(12, limit))}&license_type=commercial`;
@@ -450,7 +580,7 @@ async function fetchPool(query, limit, preferVertical, preferVideo, allowNasa, c
   const cached = readDiskCache(cacheDir, cacheKey);
   if (cached) {
     return cached
-      .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo) }))
+      .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo, query) }))
       .sort((a, b) => b._score - a._score);
   }
 
@@ -463,6 +593,7 @@ async function fetchPool(query, limit, preferVertical, preferVideo, allowNasa, c
   if (preferVideo) {
     tasks.push(searchPixabayVideos(query, limit, preferVertical, category));
     tasks.push(searchPexelsVideos(query, limit, preferVertical));
+    tasks.push(searchWikimediaVideos(query, limit));
   }
   // Gate NASA strictly behind space-related topics so non-space videos stay relevant
   if (allowNasa) {
@@ -480,7 +611,7 @@ async function fetchPool(query, limit, preferVertical, preferVideo, allowNasa, c
   }
 
   return pool
-    .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo) }))
+    .map((item) => ({ ...item, _score: scoreCandidate(item, preferVertical, preferVideo, query) }))
     .sort((a, b) => b._score - a._score);
 }
 
@@ -497,27 +628,59 @@ async function main() {
   const outDir = path.resolve(args.out);
   const cacheDir = args.cache ? path.resolve(args.cache) : path.resolve(process.cwd(), '.cache/media');
   const limit = Math.max(2, Math.min(8, Number(args.limit || 5)));
-  const mediaMode = ['photo', 'auto', 'video'].includes(String(args['media-mode'] || 'photo'))
-    ? String(args['media-mode'] || 'photo')
-    : 'photo';
+  const mediaMode = ['photo', 'auto', 'video'].includes(String(args['media-mode'] || 'auto'))
+    ? String(args['media-mode'] || 'auto')
+    : 'auto';
   const preferVertical = args.aspect === '9:16' || (args.aspect !== '16:9' && episode.format === 'short');
-  const fallbackTopic = String(args.query || episode.topic || episode.title || 'abstract background').trim();
+  const fallbackTopic = String(args.query || episode.topic || episode.title || 'technology studio').trim();
   const episodeCategory = detectPixabayCategory(`${episode.topic || ''} ${episode.title || ''}`);
   fs.mkdirSync(outDir, { recursive: true });
 
   const localAssets = collectLocalAssets(args.episode, outDir);
   const allRecords = [...localAssets];
   const usedUrls = new Set();
+  const episodePool = [];
+  const seenPoolUrls = new Set();
+  const pushToEpisodePool = (items) => {
+    for (const item of items) {
+      if (!item?.url || seenPoolUrls.has(item.url)) continue;
+      seenPoolUrls.add(item.url);
+      episodePool.push(item);
+    }
+  };
   const sceneManifest = {};
+
+  // Seed episode-wide stock pool once from core topic so every scene has guaranteed unique fallbacks
+  const seedTopicQuery = extractKeywords(fallbackTopic, 2) || episodeCategory || 'technology';
+  const seedPool = await fetchPool(
+    seedTopicQuery,
+    8,
+    preferVertical,
+    mediaMode !== 'photo',
+    SPACE_RE.test(fallbackTopic),
+    episodeCategory,
+    cacheDir
+  );
+  pushToEpisodePool(seedPool);
 
   for (const scene of episode.scenes || []) {
     if (scene.type === 'chapter_bumper' || scene.hero_media?.url) continue;
 
-    const sceneText = `${scene.broll_query || ''} ${scene.chapter || ''} ${scene.data?.headline || ''} ${scene.narration || ''}`;
+    const sceneText = `${scene.broll_query || ''} ${scene.data?.headline || ''} ${scene.narration || ''}`;
     const primaryQuery = String(
-      scene.broll_query?.trim() || extractKeywords(sceneText, 4) || extractKeywords(fallbackTopic, 3) || fallbackTopic
+      scene.broll_query?.trim() || extractKeywords(sceneText, 3) || extractKeywords(fallbackTopic, 2) || fallbackTopic
     ).trim();
-    const fallbackQuery = extractKeywords(`${scene.chapter || ''} ${fallbackTopic}`, 2) || episodeCategory || 'abstract';
+    const twoWordFallback =
+      extractKeywords(primaryQuery, 2) ||
+      extractKeywords(sceneText, 2) ||
+      extractKeywords(fallbackTopic, 2) ||
+      episodeCategory ||
+      'technology';
+    const oneWordFallback =
+      extractKeywords(primaryQuery, 1) ||
+      extractKeywords(fallbackTopic, 1) ||
+      episodeCategory ||
+      'technology';
     const category = detectPixabayCategory(sceneText) || episodeCategory;
     const allowNasa = SPACE_RE.test(sceneText) || SPACE_RE.test(fallbackTopic);
 
@@ -525,18 +688,38 @@ async function main() {
     const preferVideo =
       mediaMode === 'video' ||
       sceneKind === 'video' ||
-      (mediaMode === 'auto' && sceneKind !== 'photo' && scene.type === 'hook_slam');
+      (mediaMode === 'auto' && sceneKind !== 'photo' && ['hook_slam', 'terminal_demo', 'big_stat'].includes(scene.type));
 
     let pool = await fetchPool(primaryQuery, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
-    if (pool.length === 0 && fallbackQuery && fallbackQuery !== primaryQuery) {
-      pool = await fetchPool(fallbackQuery, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
+    if (pool.length < 2 && twoWordFallback && twoWordFallback !== primaryQuery) {
+      const extra2 = await fetchPool(twoWordFallback, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
+      pool = [...pool, ...extra2];
     }
-    for (const item of pool.slice(0, 3)) allRecords.push(item);
+    if (pool.length === 0 && oneWordFallback && oneWordFallback !== twoWordFallback) {
+      pool = await fetchPool(oneWordFallback, limit, preferVertical, preferVideo, allowNasa, category, cacheDir);
+    }
+    pushToEpisodePool(pool);
+
+    // Append unused episode-level topic candidates behind scene-specific hits as last-resort fallback
+    const candidates = [...pool];
+    for (const epCand of episodePool) {
+      if (!candidates.some((c) => c.url === epCand.url)) {
+        candidates.push({
+          ...epCand,
+          _score: scoreCandidate(epCand, preferVertical, preferVideo) - 18,
+        });
+      }
+    }
+
+    for (const item of candidates.slice(0, 3)) allRecords.push(item);
 
     let picked = null;
     let pickedMeta = null;
-    for (const cand of pool) {
+    let tries = 0;
+    for (const cand of candidates) {
       if (usedUrls.has(cand.url)) continue;
+      if (tries >= 4) break;
+      tries++;
       const base = path.join(outDir, `bg_${scene.id}`);
       const dl = await downloadMedia(cand.url, base, cand.media_type);
       if (dl) {

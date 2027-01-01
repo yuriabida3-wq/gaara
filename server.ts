@@ -817,18 +817,23 @@ async function createApp() {
     if (!safeId || safeId !== req.params.id) {
       return res.status(400).json({ error: 'Invalid episode id.' });
     }
-    const sourcesDir = path.resolve(EPISODES_DIR, safeId, 'assets', 'sources');
+    const epRootDir = path.resolve(EPISODES_DIR, safeId);
+    const sourcesDir = path.resolve(epRootDir, 'assets', 'sources');
     const publicDir = path.resolve(ROOT_DIR, 'public', 'assets', 'footage', safeId);
     if (!sourcesDir.startsWith(EPISODES_DIR + path.sep)) {
       return res.status(400).json({ error: 'Invalid path.' });
     }
     try {
       const files: Array<{ name: string; previewUrl: string; sizeBytes: number }> = [];
-      if (fs.existsSync(sourcesDir)) {
+      const seen = new Set<string>();
+      for (const scanDir of [sourcesDir, epRootDir]) {
+        if (!fs.existsSync(scanDir)) continue;
         fs.mkdirSync(publicDir, { recursive: true });
-        for (const entry of fs.readdirSync(sourcesDir, { withFileTypes: true })) {
+        for (const entry of fs.readdirSync(scanDir, { withFileTypes: true })) {
           if (!entry.isFile() || !/\.(mp4|mov|webm|m4v|mkv)$/i.test(entry.name)) continue;
-          const srcPath = path.join(sourcesDir, entry.name);
+          if (seen.has(entry.name)) continue;
+          seen.add(entry.name);
+          const srcPath = path.join(scanDir, entry.name);
           const pubPath = path.join(publicDir, entry.name);
           if (!fs.existsSync(pubPath)) {
             try {

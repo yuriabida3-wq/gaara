@@ -27,13 +27,13 @@ on:
         type: boolean
         default: false
       media_mode:
-        description: 'B-roll media mode (photo is fastest; auto uses looping video on hook; video prefers clips)'
+        description: 'B-roll media mode (auto fetches free photos + video clips; video prefers clips; photo is images only)'
         type: choice
         options:
-          - photo
           - auto
           - video
-        default: 'photo'
+          - photo
+        default: 'auto'
       music_volume:
         description: 'Ducked background music level (0.02 to 0.45)'
         required: false
@@ -139,7 +139,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/footage
-          key: footage-${{ inputs.episode_id }}-${{ hashFiles(format('episodes/{0}/episode.json', inputs.episode_id), format('episodes/{0}/assets/sources/*', inputs.episode_id)) }}
+          key: footage-${{ inputs.episode_id }}-${{ hashFiles(format('episodes/{0}/episode.json', inputs.episode_id), format('episodes/{0}/assets/sources/*', inputs.episode_id), format('episodes/{0}/*.mp4', inputs.episode_id)) }}
           restore-keys: |
             footage-${{ inputs.episode_id }}-
             footage-
@@ -149,7 +149,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -d "episodes/${{ inputs.episode_id }}/assets/sources" ] && [ -n "$(ls -A "episodes/${{ inputs.episode_id }}/assets/sources" 2>/dev/null)" ]; then
+          if [ -n "$(find "episodes/${{ inputs.episode_id }}" -maxdepth 3 \( -iname "*.mp4" -o -iname "*.mov" -o -iname "*.webm" \) 2>/dev/null)" ]; then
             pip install --upgrade "scenedetect[opencv-headless]" || echo "warn: scenedetect install skipped, using FFmpeg fallback"
           fi
           ASPECT_ARG=$([ "${{ inputs.aspect }}" = "16:9" ] && echo "16:9" || echo "9:16")
