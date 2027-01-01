@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
+  BGM_STYLE_LABELS,
   SCENE_TYPE_LABELS,
   STYLE_BLUEPRINT_LABELS,
   VOICE_MODE_LABELS,
   type BackdropTheme,
+  type BgmStyle,
   type Episode,
   type EpisodeScene,
   type FootageClip,
   type FootageCropFocus,
   type FootageDisplayMode,
   type Model3DType,
+  type RenderEngine,
   type SceneMediaKind,
   type SceneType,
   type SfxCue,
@@ -476,6 +479,43 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
                   placeholder="Ask a specific question to feature top comments next video..."
                   className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
                 />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Procedural BGM underscore (sidechain-ducked -9 dB)
+                </label>
+                <select
+                  value={episode.bgm_style || 'editorial_pulse'}
+                  onChange={(e) =>
+                    onChange({ ...episode, bgm_style: e.target.value as BgmStyle })
+                  }
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                >
+                  {(Object.keys(BGM_STYLE_LABELS) as BgmStyle[]).map((key) => (
+                    <option key={key} value={key}>
+                      {BGM_STYLE_LABELS[key]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Episode render engine
+                </label>
+                <select
+                  value={episode.render_engine || 'hybrid'}
+                  onChange={(e) =>
+                    onChange({ ...episode, render_engine: e.target.value as RenderEngine })
+                  }
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                >
+                  <option value="hybrid">Hybrid (Remotion + ExplainerStage)</option>
+                  <option value="remotion">Remotion Only</option>
+                  <option value="explainer_stage">ExplainerStage (133 Styles)</option>
+                  <option value="hyperframes">Legacy HyperFrames</option>
+                </select>
               </div>
             </div>
           </section>

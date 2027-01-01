@@ -32,6 +32,32 @@ export const ALLOWED_MODELS_3D = new Set([
   'booster_catch',
   'ai_core',
 ]);
+export const ALLOWED_RENDER_ENGINES = new Set(['hybrid', 'remotion', 'explainer_stage', 'hyperframes']);
+export const ALLOWED_SCENE_ENGINES = new Set(['remotion', 'explainer_stage', 'hyperframes']);
+export const ALLOWED_BGM_STYLES = new Set([
+  'none',
+  'techpulse_bed',
+  'editorial_pulse',
+  'minimal_pad',
+  'cyber_grid',
+  'docu_drone',
+  'bento_warm',
+  'finance_drive',
+]);
+export const ALLOWED_FOLEY_SFX = new Set([
+  'whoosh',
+  'pop',
+  'riser',
+  'chime',
+  'radar_ping',
+  'paper_flip',
+  'data_tick',
+  'glitch',
+  'shutter',
+  'stamp',
+  'impact',
+  'ping',
+]);
 
 export function sanitizeUrl(url?: string): string {
   if (!url) return '';
@@ -94,6 +120,20 @@ export function validateEpisode(episode: Episode): ValidationReport {
       level: 'error',
       code: 'BAD_VOICE_MODE',
       message: `Invalid voice_mode "${episode.voice_mode}".`,
+    });
+  }
+  if (episode.render_engine && !ALLOWED_RENDER_ENGINES.has(episode.render_engine)) {
+    errors.push({
+      level: 'error',
+      code: 'BAD_RENDER_ENGINE',
+      message: `Invalid render_engine "${episode.render_engine}".`,
+    });
+  }
+  if (episode.bgm_style && !ALLOWED_BGM_STYLES.has(episode.bgm_style)) {
+    errors.push({
+      level: 'error',
+      code: 'BAD_BGM_STYLE',
+      message: `Invalid bgm_style "${episode.bgm_style}".`,
     });
   }
 
@@ -283,6 +323,45 @@ export function validateEpisode(episode: Episode): ValidationReport {
         scene_id: scene.id,
         message: `Scene "${scene.id}" is a chapter_bumper with a 3D model attached (usually keep bumpers clean).`,
       });
+    }
+
+    if (scene.engine && !ALLOWED_SCENE_ENGINES.has(scene.engine)) {
+      errors.push({
+        level: 'error',
+        code: 'BAD_SCENE_ENGINE',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" uses unknown engine "${scene.engine}".`,
+      });
+    }
+
+    if (scene.engine === 'explainer_stage' && !scene.style_id?.trim()) {
+      errors.push({
+        level: 'error',
+        code: 'MISSING_STYLE_ID',
+        scene_id: scene.id,
+        message: `Scene "${scene.id}" uses explainer_stage engine without a style_id.`,
+      });
+    }
+
+    if (Array.isArray(scene.sfx_events)) {
+      for (const ev of scene.sfx_events) {
+        if (!ALLOWED_FOLEY_SFX.has(ev.sfx)) {
+          errors.push({
+            level: 'error',
+            code: 'BAD_FOLEY_SFX',
+            scene_id: scene.id,
+            message: `Scene "${scene.id}" has unknown sfx_event "${ev.sfx}".`,
+          });
+        }
+        if (!Number.isFinite(Number(ev.t)) || Number(ev.t) < 0 || Number(ev.t) > Number(scene.duration_sec) + 0.5) {
+          warnings.push({
+            level: 'warning',
+            code: 'SFX_OUT_OF_RANGE',
+            scene_id: scene.id,
+            message: `Scene "${scene.id}" has sfx_event "${ev.sfx}" at ${ev.t}s outside scene duration (${scene.duration_sec}s).`,
+          });
+        }
+      }
     }
 
     if (scene.footage_clip) {

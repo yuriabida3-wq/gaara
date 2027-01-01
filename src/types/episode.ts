@@ -37,6 +37,68 @@ export type SceneType =
 
 export type SfxCue = 'none' | 'impact' | 'whoosh' | 'riser' | 'ping';
 
+export type FoleySfxCue =
+  | 'whoosh'
+  | 'pop'
+  | 'riser'
+  | 'chime'
+  | 'radar_ping'
+  | 'paper_flip'
+  | 'data_tick'
+  | 'glitch'
+  | 'shutter'
+  | 'stamp'
+  | 'impact'
+  | 'ping';
+
+export interface SfxEvent {
+  t: number;
+  sfx: FoleySfxCue;
+  gain?: number;
+  pan?: number;
+}
+
+export type RenderEngine = 'hybrid' | 'remotion' | 'explainer_stage' | 'hyperframes';
+export type SceneEngine = 'remotion' | 'explainer_stage' | 'hyperframes';
+
+export type BgmStyle =
+  | 'none'
+  | 'techpulse_bed'
+  | 'editorial_pulse'
+  | 'minimal_pad'
+  | 'cyber_grid'
+  | 'docu_drone'
+  | 'bento_warm'
+  | 'finance_drive';
+
+export interface RepoMeta {
+  fullName: string;
+  name?: string;
+  owner?: string;
+  url: string;
+  description?: string;
+  stars?: number;
+  language?: string;
+  license?: string;
+  installCmd?: string;
+}
+
+export interface StyleCatalogEntry {
+  id: string;
+  station: string;
+  stationTitle: string;
+  order: number;
+  title: string;
+  tagline: string;
+  palette: string[];
+  bgm: string;
+  bestFor: string[];
+  hasThreeJs: boolean;
+  hasGlsl: boolean;
+  demoUrl: string;
+  supportsDualAspect: boolean;
+}
+
 export interface SourceItem {
   id: string;
   label: string;
@@ -157,6 +219,10 @@ export interface EpisodeScene {
   short_hook?: string;
   voice_style?: string;
   sfx?: SfxCue;
+  engine?: SceneEngine;
+  style_id?: string;
+  style_payload?: Record<string, unknown>;
+  sfx_events?: SfxEvent[];
   source_ids: string[];
   narration: string;
   hero_media?: HeroMedia;
@@ -186,6 +252,9 @@ export interface Episode {
   backdrop_theme?: BackdropTheme;
   style_blueprint?: StyleBlueprint;
   voice_mode?: VoiceMode;
+  render_engine?: RenderEngine;
+  bgm_style?: BgmStyle;
+  repo_meta?: RepoMeta;
   signature_test?: string;
   creator_pov?: string;
   community_prompt?: string;
@@ -305,4 +374,30 @@ export const BANNED_INTRO_PHRASES = [
   "what's up everyone",
   'before we get started',
   'smash that like',
+];
+
+export const BGM_STYLE_LABELS: Record<BgmStyle, string> = {
+  none: 'None (Voice + SFX only)',
+  techpulse_bed: 'TechPulse 120 BPM Bed',
+  editorial_pulse: 'Editorial Pulse (Vox)',
+  minimal_pad: 'Minimal Pad (Clean)',
+  cyber_grid: 'Cyber Grid (AI / Tech)',
+  docu_drone: 'Docu Drone (Investigation)',
+  bento_warm: 'Bento Warm (Product)',
+  finance_drive: 'Finance Drive (Markets)',
+};
+
+export const FOLEY_SFX_OPTIONS: Array<{ value: FoleySfxCue; label: string }> = [
+  { value: 'whoosh', label: 'Whoosh' },
+  { value: 'pop', label: 'Pop' },
+  { value: 'riser', label: 'Riser' },
+  { value: 'chime', label: 'Chime' },
+  { value: 'radar_ping', label: 'Radar Ping' },
+  { value: 'paper_flip', label: 'Paper Flip' },
+  { value: 'data_tick', label: 'Data Tick' },
+  { value: 'glitch', label: 'Glitch' },
+  { value: 'shutter', label: 'Shutter' },
+  { value: 'stamp', label: 'Stamp' },
+  { value: 'impact', label: 'Impact' },
+  { value: 'ping', label: 'Ping' },
 ];

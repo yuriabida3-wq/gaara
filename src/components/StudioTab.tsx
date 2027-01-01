@@ -30,6 +30,7 @@ interface StudioTabProps {
   onLoadStarship: () => void;
   onLoadFable: () => void;
   onLoadOptimus: () => void;
+  onLoadHybridStress?: () => void;
   onOpenPreview: () => void;
 }
 
@@ -56,8 +57,11 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onLoadStarship,
   onLoadFable,
   onLoadOptimus,
+  onLoadHybridStress,
   onOpenPreview,
 }) => {
+  const [inputMode, setInputMode] = useState<'notes' | 'repo'>('notes');
+  const [repoInput, setRepoInput] = useState('doorlessai/explainer-video');
   const [notes, setNotes] = useState(STARTER_NOTES);
   const [topic, setTopic] = useState('');
   const [format, setFormat] = useState<EpisodeFormat>(episode.format);
@@ -75,8 +79,38 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const pal = ACCENT_PALETTES[accent];
 
+  const handleRepoIngest = async () => {
+    setError(null);
+    setStatusMsg(null);
+    setLoading(true);
+    try {
+      const resp = await fetch('/api/repo-ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: repoInput.trim() }),
+      });
+      const parsed = await parseApiResponse<{ episode?: Episode }>(resp);
+      if (!parsed.ok || !parsed.data?.episode) {
+        setError(parsed.error || 'Could not ingest GitHub repository.');
+        return;
+      }
+      onEpisodeGenerated(parsed.data.episode);
+      setStatusMsg(
+        `Ingested "${parsed.data.episode.repo_meta?.fullName || repoInput}" into ${parsed.data.episode.scenes.length} hybrid scenes.`
+      );
+    } catch (err) {
+      setError((err as Error).message || 'Network error while ingesting repo.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inputMode === 'repo') {
+      await handleRepoIngest();
+      return;
+    }
     setError(null);
     setStatusMsg(null);
     setLoading(true);
@@ -120,16 +154,57 @@ export const StudioTab: React.FC<StudioTabProps> = ({
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* Left: Brief -> Script Form */}
       <section className="xl:col-span-5 rounded-xl bg-[#0a101d] border border-white/10 p-5 md:p-6 flex flex-col gap-5">
-        <div>
-          <h1 className="text-xl font-semibold text-white tracking-tight">
-            Brief to Script Architect
-          </h1>
-          <p className="text-sm text-slate-400 mt-1.5 leading-relaxed">
-            Paste verified news notes and URLs. The backend structures a retention-checked episode JSON with cited sources, varied scene types, voice direction, and tagged 9:16 Shorts.
-          </p>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h1 className="text-xl font-semibold text-white tracking-tight">
+              Brief to Script Architect
+            </h1>
+            <p className="text-sm text-slate-400 mt-1.5 leading-relaxed">
+              {inputMode === 'repo'
+                ? 'Paste any GitHub owner/repo or URL to generate a hybrid Remotion + 3D ExplainerStage launch episode.'
+                : 'Paste verified news notes and URLs to build a retention-checked episode JSON with cited sources and tagged 9:16 Shorts.'}
+            </p>
+          </div>
+        </div>
+
+        {/* Input Mode Switcher */}
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#050811] border border-white/10">
+          <button
+            type="button"
+            onClick={() => setInputMode('notes')}
+            className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              inputMode === 'notes' ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Research Notes
+          </button>
+          <button
+            type="button"
+            onClick={() => setInputMode('repo')}
+            className={`flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              inputMode === 'repo' ? 'bg-white text-[#04060b]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            GitHub Repo URL
+          </button>
         </div>
 
         <form onSubmit={handleGenerate} className="flex flex-col gap-4">
+          {inputMode === 'repo' && (
+            <div>
+              <label htmlFor="repo-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+                GitHub repository slug or HTTPS URL
+              </label>
+              <input
+                id="repo-input"
+                type="text"
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                placeholder="doorlessai/explainer-video or https://github.com/owner/repo"
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-2.5 text-sm font-mono-num text-white placeholder:text-slate-500 focus:outline-none focus:border-white/35"
+              />
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -246,19 +321,21 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             </div>
           </div>
 
-          <div>
-            <label htmlFor="notes-input" className="block text-xs font-medium text-slate-300 mb-1.5">
-              Verified research notes & source URLs
-            </label>
-            <textarea
-              id="notes-input"
-              rows={8}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-3 text-sm text-slate-100 leading-relaxed font-mono-num focus:outline-none focus:border-white/35 resize-y"
-              placeholder="Paste verified stats, press quotes, dates, and URLs..."
-            />
-          </div>
+          {inputMode === 'notes' && (
+            <div>
+              <label htmlFor="notes-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Verified research notes & source URLs
+              </label>
+              <textarea
+                id="notes-input"
+                rows={8}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-3 text-sm text-slate-100 leading-relaxed font-mono-num focus:outline-none focus:border-white/35 resize-y"
+                placeholder="Paste verified stats, press quotes, dates, and URLs..."
+              />
+            </div>
+          )}
 
           {geminiConfigured === false && (
             <p className="text-xs text-amber-300/90 leading-relaxed">
@@ -288,8 +365,19 @@ export const StudioTab: React.FC<StudioTabProps> = ({
               style={{ backgroundColor: pal.hex }}
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {loading ? 'Generating...' : 'Generate Episode'}
+              {loading
+                ? inputMode === 'repo' ? 'Ingesting...' : 'Generating...'
+                : inputMode === 'repo' ? 'Build Repo Explainer' : 'Generate Episode'}
             </button>
+            {onLoadHybridStress && (
+              <button
+                type="button"
+                onClick={onLoadHybridStress}
+                className="px-4 py-2.5 rounded-lg text-sm font-medium text-cyan-100 border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 transition-colors whitespace-nowrap"
+              >
+                Optimus Hybrid (Remotion + 3D)
+              </button>
+            )}
             <button
               type="button"
               onClick={onLoadOptimus}

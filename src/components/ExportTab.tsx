@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -47,6 +47,18 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const [savingEp, setSavingEp] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [qaReport, setQaReport] = useState<{ passed?: boolean; mode?: string; style_scene_count?: number; note?: string } | null>(null);
+
+  useEffect(() => {
+    if (!episode.id) return;
+    fetch(`/api/qa-report/${encodeURIComponent(episode.id)}`)
+      .then((r) => parseApiResponse<{ report?: { passed?: boolean; mode?: string; style_scene_count?: number; note?: string } | null }>(r))
+      .then((p) => {
+        if (p.ok && p.data?.report) setQaReport(p.data.report);
+        else setQaReport(null);
+      })
+      .catch(() => setQaReport(null));
+  }, [episode.id]);
 
   const handleSaveToWorkspace = async () => {
     setSavingEp(true);
@@ -132,6 +144,16 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
       key: 'validate',
       label: 'Validate locally',
       cmd: `node pipeline/01_validate.mjs episodes/${episode.id}/episode.json`,
+    },
+    {
+      key: 'readcheck',
+      label: 'Readcheck QA (16:9 + 9:16)',
+      cmd: `node pipeline/08_readcheck.mjs episodes/${episode.id}/episode.json --aspect both --out out/qa_readcheck.json`,
+    },
+    {
+      key: 'audio_mix',
+      label: 'Procedural Foley + BGM master (-14 LUFS)',
+      cmd: `python3 pipeline/02d_mix_foley_bgm.py episodes/${episode.id}/episode.json --bgm ${episode.bgm_style || 'editorial_pulse'} --out out/audio/master_foley.wav`,
     },
     {
       key: 'preview',
@@ -282,6 +304,27 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               <audio controls src={audioSrc} className="w-full h-10" />
             </div>
           )}
+        </section>
+
+        {/* Readcheck Visual QA & Hybrid Engine Summary */}
+        <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-white">Readcheck QA & Engine Mix</h2>
+            <span className={`text-xs font-mono-num ${qaReport?.passed === false ? 'text-rose-300' : 'text-emerald-300'}`}>
+              {qaReport ? (qaReport.passed ? 'Passed' : 'Failed') : 'Ready for CI'}
+            </span>
+          </div>
+          <div className="text-xs text-slate-400">
+            <span>Engine: {episode.render_engine || 'hybrid'}</span>
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span>BGM: {episode.bgm_style || 'editorial_pulse'}</span>
+            <span className="mx-2" aria-hidden="true">·</span>
+            <span>
+              {episode.scenes.filter((s) => s.engine === 'explainer_stage').length} ExplainerStage /{' '}
+              {episode.scenes.filter((s) => s.engine !== 'explainer_stage').length} Remotion
+            </span>
+          </div>
+          {qaReport?.note && <p className="text-xs text-slate-400">{qaReport.note}</p>}
         </section>
 
         {/* YouTube Packaging Preview */}

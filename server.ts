@@ -1126,6 +1126,81 @@ ${notes}`,
     return res.status(502).json({ error: lastErr });
   });
 
+  // --- Upgraded Explainer-Video Engine Routes (Additive) ---
+  const vendorCoreDir = path.resolve(ROOT_DIR, 'vendor', 'explainer-video', 'core');
+  const vendorStylesDir = path.resolve(ROOT_DIR, 'vendor', 'explainer-video', 'styles');
+  const threeBuildDir = path.resolve(ROOT_DIR, 'node_modules', 'three', 'build');
+  const styleCatalogPath = path.resolve(ROOT_DIR, 'src', 'data', 'styleCatalog.json');
+
+  if (fs.existsSync(vendorCoreDir)) {
+    app.use('/core', express.static(vendorCoreDir, { dotfiles: 'ignore' }));
+    app.use('/explainer/core', express.static(vendorCoreDir, { dotfiles: 'ignore' }));
+  }
+  if (fs.existsSync(vendorStylesDir)) {
+    app.use('/explainer/styles', express.static(vendorStylesDir, { dotfiles: 'ignore' }));
+  }
+  if (fs.existsSync(threeBuildDir)) {
+    app.use('/node_modules/three/build', express.static(threeBuildDir, { dotfiles: 'ignore' }));
+  }
+
+  app.get('/api/styles', (_req, res) => {
+    try {
+      if (!fs.existsSync(styleCatalogPath)) {
+        return res.json({ count: 0, styles: [] });
+      }
+      const styles = JSON.parse(fs.readFileSync(styleCatalogPath, 'utf-8'));
+      return res.json({ count: Array.isArray(styles) ? styles.length : 0, styles });
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/repo-ingest', async (req, res) => {
+    const rawTarget = typeof req.body?.target === 'string' ? req.body.target.trim() : '';
+    if (!rawTarget || rawTarget.length < 3 || rawTarget.length > 260) {
+      return res.status(400).json({
+        error: 'Provide a valid GitHub slug (owner/repo) or https://github.com/owner/repo URL.',
+      });
+    }
+    if (!/^(https?:\/\/(www\.)?github\.com\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/i.test(rawTarget)) {
+      return res.status(400).json({
+        error: 'Only GitHub owner/repo slugs or GitHub HTTPS URLs are supported here.',
+      });
+    }
+    try {
+      const modUrl = new URL('./pipeline/07_repo_to_episode.mjs', `file://${ROOT_DIR}/server.ts`).href;
+      const { generateRepoEpisode } = (await import(modUrl)) as {
+        generateRepoEpisode: (target: string) => Promise<Record<string, unknown>>;
+      };
+      const episode = await generateRepoEpisode(rawTarget);
+      return res.json({ episode });
+    } catch (err) {
+      return res.status(502).json({ error: (err as Error).message || 'Could not ingest repository.' });
+    }
+  });
+
+  app.get('/api/qa-report/:id', (req, res) => {
+    const safeId = sanitizeId(req.params.id);
+    if (!safeId || safeId !== req.params.id) {
+      return res.status(400).json({ error: 'Invalid episode id.' });
+    }
+    const candidates = [
+      path.resolve(EPISODES_DIR, safeId, 'qa_readcheck.json'),
+      path.resolve(ROOT_DIR, 'out', 'stress-test', `${safeId}-readcheck.json`),
+    ];
+    for (const target of candidates) {
+      if (fs.existsSync(target)) {
+        try {
+          const report = JSON.parse(fs.readFileSync(target, 'utf-8'));
+          return res.json({ report });
+        } catch (err) {
+          return res.status(500).json({ error: (err as Error).message });
+        }
+      }
+    }
+    return res.json({ report: null, note: 'No Readcheck report saved yet for this episode.' });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {
     const publicDir = path.resolve(ROOT_DIR, 'public');

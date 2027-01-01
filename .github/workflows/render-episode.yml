@@ -209,6 +209,19 @@ jobs:
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --out "out/audio" \
             --cache ".cache/tts"
+          pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
+          python3 pipeline/02d_mix_foley_bgm.py \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --voice "out/audio/voice_master.wav" \
+            --out "out/audio/master_foley.wav" \
+            --report "out/audio/foley_report.json" || echo "warn: procedural foley mix skipped"
+
+      - name: Run Readcheck static/schema pre-flight for ExplainerStage scenes
+        run: |
+          SKIP_BROWSER_QA=1 node pipeline/08_readcheck.mjs \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --aspect "${{ inputs.aspect }}" \
+            --out "out/audio/qa_readcheck.json"
 
       - name: Upload temporary audio master (1-day retention to stay under 500 MB cap)
         uses: actions/upload-artifact@v4
@@ -224,7 +237,7 @@ jobs:
             const fs = require("fs");
             const epPath = "episodes/${{ inputs.episode_id }}/episode.json";
             const ep = JSON.parse(fs.readFileSync(epPath, "utf8"));
-            const scenes = ep.scenes.map((s, idx) => ({ id: s.id, idx }));
+            const scenes = ep.scenes.map((s, idx) => ({ id: s.id, idx, engine: s.engine || "hyperframes", style_id: s.style_id || "" }));
             const reqAspect = "${{ inputs.aspect }}";
             const aspects = reqAspect === "both" ? ["16:9", "9:16"] : [reqAspect];
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `scenes=${JSON.stringify(scenes)}\n`);
@@ -327,7 +340,7 @@ jobs:
             npm install --prefix "$HOME/.local/hyperframes" --no-audit --no-fund hyperframes
           fi
 
-      - name: Render scene chunk via HyperFrames
+      - name: Render scene chunk (ExplainerStage or HyperFrames)
         env:
           HYPERFRAMES_NO_ORPHAN_CLEANUP: "1"
         run: |
@@ -337,13 +350,19 @@ jobs:
           QUALITY=$([ "${{ inputs.mode }}" = "preview" ] && echo "draft" || echo "high")
           mkdir -p "out/chunks_${ASPECT_TAG}"
           OUT_FILE="$GITHUB_WORKSPACE/out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
-          "$HF_BIN" render \
-            --composition "out/scene_${ASPECT_TAG}/index.html" \
-            --output "$OUT_FILE" \
-            --fps "$FPS" \
-            --quality "$QUALITY" \
-            --workers 2 \
-            --format mp4
+          if [ "${{ matrix.scene.engine }}" = "explainer_stage" ] && [ -n "${{ matrix.scene.style_id }}" ]; then
+            npm --prefix vendor/explainer-video install --no-audit --no-fund || true
+            node vendor/explainer-video/core/render/readcheck.mjs "${{ matrix.scene.style_id }}" --aspect "${{ matrix.aspect }}" || echo "warn: readcheck reported notice"
+            node vendor/explainer-video/core/render/render-video.mjs "${{ matrix.scene.style_id }}" --aspect "${{ matrix.aspect }}" --fps "$FPS" --out "$OUT_FILE"
+          else
+            "$HF_BIN" render \
+              --composition "out/scene_${ASPECT_TAG}/index.html" \
+              --output "$OUT_FILE" \
+              --fps "$FPS" \
+              --quality "$QUALITY" \
+              --workers 2 \
+              --format mp4
+          fi
 
       - name: Upload temporary chunk (1-day retention)
         uses: actions/upload-artifact@v4

@@ -33,6 +33,32 @@ const ALLOWED_MODELS_3D = new Set([
   'booster_catch',
   'ai_core',
 ]);
+const ALLOWED_RENDER_ENGINES = new Set(['hybrid', 'remotion', 'explainer_stage', 'hyperframes']);
+const ALLOWED_SCENE_ENGINES = new Set(['remotion', 'explainer_stage', 'hyperframes']);
+const ALLOWED_BGM_STYLES = new Set([
+  'none',
+  'techpulse_bed',
+  'editorial_pulse',
+  'minimal_pad',
+  'cyber_grid',
+  'docu_drone',
+  'bento_warm',
+  'finance_drive',
+]);
+const ALLOWED_FOLEY_SFX = new Set([
+  'whoosh',
+  'pop',
+  'riser',
+  'chime',
+  'radar_ping',
+  'paper_flip',
+  'data_tick',
+  'glitch',
+  'shutter',
+  'stamp',
+  'impact',
+  'ping',
+]);
 
 const BANNED_INTROS = [
   'welcome back',
@@ -83,6 +109,12 @@ if (episode.voice_mode && !ALLOWED_VOICE_MODES.has(episode.voice_mode)) {
   errors.push(
     `Invalid voice_mode "${episode.voice_mode}" (expected "human_only" | "hybrid_intro_outro" | "synthetic_disclosed")`
   );
+}
+if (episode.render_engine && !ALLOWED_RENDER_ENGINES.has(episode.render_engine)) {
+  errors.push(`Invalid render_engine "${episode.render_engine}"`);
+}
+if (episode.bgm_style && !ALLOWED_BGM_STYLES.has(episode.bgm_style)) {
+  errors.push(`Invalid bgm_style "${episode.bgm_style}"`);
 }
 
 const sourceIds = new Set();
@@ -173,6 +205,29 @@ if (!Array.isArray(episode.scenes) || episode.scenes.length < 3) {
     }
     if (sc.type === 'chapter_bumper' && sc.model_3d && sc.model_3d !== 'none') {
       warnings.push(`Scene "${sc.id}" is a chapter_bumper with model_3d "${sc.model_3d}" (usually keep bumpers clean).`);
+    }
+    if (sc.engine && !ALLOWED_SCENE_ENGINES.has(sc.engine)) {
+      errors.push(`Scene "${sc.id}" uses unknown engine "${sc.engine}".`);
+    }
+    if (sc.engine === 'explainer_stage') {
+      if (!sc.style_id || !String(sc.style_id).trim()) {
+        errors.push(`Scene "${sc.id}" uses explainer_stage engine without a style_id.`);
+      } else {
+        const stylePath = path.resolve(process.cwd(), 'vendor/explainer-video/styles', String(sc.style_id), 'demo/index.html');
+        if (!fs.existsSync(stylePath)) {
+          errors.push(`Scene "${sc.id}" references missing style_id "${sc.style_id}".`);
+        }
+      }
+    }
+    if (Array.isArray(sc.sfx_events)) {
+      for (const ev of sc.sfx_events) {
+        if (!ALLOWED_FOLEY_SFX.has(ev.sfx)) {
+          errors.push(`Scene "${sc.id}" has unknown sfx_event "${ev.sfx}".`);
+        }
+        if (!Number.isFinite(Number(ev.t)) || Number(ev.t) < 0 || Number(ev.t) > Number(sc.duration_sec) + 0.5) {
+          warnings.push(`Scene "${sc.id}" sfx_event "${ev.sfx}" at ${ev.t}s is outside scene duration (${sc.duration_sec}s).`);
+        }
+      }
     }
     if (sc.footage_clip) {
       const fc = sc.footage_clip;
