@@ -112,17 +112,6 @@
         "src-tesla-demo-1",
         "src-robopulse"
       ],
-      "footage_clip": {
-        "source_file": "/assets/footage/optimus-reel.mp4",
-        "start_sec": 0.2,
-        "end_sec": 3.4,
-        "display_mode": "spotlight_card",
-        "muted": true,
-        "source_label": "Upload Press Clip (Calibration Loop)",
-        "callout_label": "22-DoF hand + recovery",
-        "crop_focus": "auto_track",
-        "license_note": "Calibration reel — swap with press clip in Export"
-      },
       "narration": "Here's the moment that actually tells you it isn't staged. Gen three misses a dropped ball with those twenty-two degree-of-freedom hands, resets its stance on the fly, and grabs it cleanly on the second try.",
       "data": {
         "eyebrow": "SLEEK MATTE GEN 3 CHASSIS",
@@ -244,17 +233,6 @@
         "src-figure",
         "src-robopulse"
       ],
-      "footage_clip": {
-        "source_file": "/assets/footage/optimus-reel.mp4",
-        "start_sec": 4.3,
-        "end_sec": 7.3,
-        "display_mode": "split_compare",
-        "muted": true,
-        "source_label": "Upload Press Clip (Calibration Loop)",
-        "callout_label": "2-robot couch lift",
-        "crop_focus": "center",
-        "license_note": "Calibration reel — swap with press clip in Export"
-      },
       "narration": "Look at the contrast right now. Optimus Gen three bets on twenty-two-motor tendon hands, onboard FSD-style vision, and dual-robot couch-lifting coordination. Figure zero-three counters with lighter weight, three-gram tactile fingertips, and palm cameras.",
       "data": {
         "eyebrow": "TWO COMPETING ARCHITECTURES",
@@ -374,18 +352,6 @@
         "src-tesla-demo-1",
         "src-robopulse"
       ],
-      "footage_clip": {
-        "source_file": "/assets/footage/optimus-reel.mp4",
-        "start_sec": 8.2,
-        "end_sec": 11.2,
-        "display_mode": "punch_cutaway",
-        "muted": true,
-        "source_label": "Upload Press Clip (Calibration Loop)",
-        "callout_label": "Shelf pick & sofa torque",
-        "crop_focus": "auto_track",
-        "cut_at_pct": 28,
-        "license_note": "Calibration reel — swap with press clip in Export"
-      },
       "narration": "Here's the catch every highlight reel leaves out. Pulling items off a clean wire shelf or jogging on Palo Alto turf doesn't prove ten-thousand-hour actuator survival — and custom actuators still make up roughly half of the robot's cost.",
       "data": {
         "eyebrow": "THE FACTORY COST-PER-HOUR TEST",
@@ -473,17 +439,6 @@
         "src-tesla-demo-1",
         "src-figure"
       ],
-      "footage_clip": {
-        "source_file": "/assets/footage/optimus-reel.mp4",
-        "start_sec": 12.2,
-        "end_sec": 15.4,
-        "display_mode": "backdrop_scrim",
-        "muted": true,
-        "source_label": "Upload Press Clip (Calibration Loop)",
-        "callout_label": "Dual-robot couch load",
-        "crop_focus": "center",
-        "license_note": "Calibration reel — swap with press clip in Export"
-      },
       "narration": "A three-minute soccer match doesn't drain a two-point-three kilowatt-hour pack. Carrying heavy loads for eight straight hours does — which is why wireless foot-docking and thermal efficiency will matter more than dribbling moves.",
       "data": {
         "eyebrow": "ENERGY & DUTY CYCLE",

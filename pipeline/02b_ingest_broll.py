@@ -661,7 +661,8 @@ def main() -> None:
 
     manifest_path.write_text(json.dumps({"aspect": args.aspect, "scenes": manifest_scenes}, indent=2), "utf-8")
     print(f"[footage] Manifest ready with {len(manifest_scenes)} sliced clip(s): {manifest_path}")
-    if not manifest_scenes:
+    has_explicit_clips = any(bool(sc.get("footage_clip")) for sc in episode.get("scenes", []))
+    if not manifest_scenes and (real_videos or has_explicit_clips):
         raise SystemExit(
             f"[footage] ERROR: No footage clips were made for {ep_path} "
             f"(mode={args.mode}, aspect={args.aspect}). Check clip entries, source files, and FFmpeg output."
