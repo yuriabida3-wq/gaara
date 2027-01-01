@@ -938,10 +938,12 @@ async function createApp() {
     const sceneTarget = format === 'short' ? '6 to 8 punchy scenes (~45-60s total)' : '9 to 12 varied scenes (~50-75s vertical slice / starter chapter)';
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: SYSTEM_PROMPT,
-        input: `Generate a TechPulse Studio episode JSON.
+      let rawText = '';
+      try {
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          system_instruction: SYSTEM_PROMPT,
+          input: `Generate a TechPulse Studio episode JSON.
 Target format: ${format}
 Target length: ${sceneTarget}
 Accent theme: ${accent}
@@ -952,19 +954,41 @@ ${topicHint ? `Topic focus: ${topicHint}` : ''}
 
 VERIFIED RESEARCH NOTES:
 ${notes}`,
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: EPISODE_RESPONSE_SCHEMA,
-        },
-      });
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: EPISODE_RESPONSE_SCHEMA,
+          },
+        });
+        rawText = interaction.output_text?.trim() || '';
+      } catch {
+        const fallbackResp = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: `Generate a TechPulse Studio episode JSON.
+Target format: ${format}
+Target length: ${sceneTarget}
+Accent theme: ${accent}
+Style blueprint: ${styleBlueprint}
+Voice mode: ${voiceMode}
+${signatureTest ? `Recurring signature segment/test: ${signatureTest}` : ''}
+${topicHint ? `Topic focus: ${topicHint}` : ''}
 
-      const rawText = interaction.output_text?.trim();
+VERIFIED RESEARCH NOTES:
+${notes}`,
+          config: {
+            systemInstruction: SYSTEM_PROMPT,
+            responseMimeType: 'application/json',
+            responseSchema: EPISODE_RESPONSE_SCHEMA,
+          },
+        });
+        rawText = (fallbackResp.text || '').trim();
+      }
+
       if (!rawText) {
         return res.status(502).json({ error: 'Model returned an empty response.' });
       }
-      const episode = JSON.parse(rawText);
+      const episode = JSON.parse(rawText.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
       episode.format = format;
       episode.accent = accent;
       episode.style_blueprint = styleBlueprint;
@@ -1088,7 +1112,11 @@ ${notes}`,
 
   const isProd = process.env.NODE_ENV === 'production';
   if (isProd) {
+    const publicDir = path.resolve(ROOT_DIR, 'public');
     const distDir = path.resolve(ROOT_DIR, 'dist');
+    if (fs.existsSync(publicDir)) {
+      app.use(express.static(publicDir));
+    }
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

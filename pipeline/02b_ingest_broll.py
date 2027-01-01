@@ -323,7 +323,9 @@ def generate_gemini_edl(
         return {}
 
     try:
+        import time
         from google import genai  # type: ignore
+        from google.genai import types  # type: ignore
 
         client = genai.Client(api_key=api_key)
         # Analyze up to 2 primary source videos (keeps latency & quota balanced)
@@ -358,6 +360,15 @@ def generate_gemini_edl(
                 break
 
             uploaded = client.files.upload(file=str(vid))
+            for _ in range(30):
+                state_name = getattr(getattr(uploaded, "state", None), "name", "")
+                if state_name == "ACTIVE":
+                    break
+                if state_name == "FAILED":
+                    raise RuntimeError(f"Gemini File processing failed for {vid.name}")
+                time.sleep(2)
+                uploaded = client.files.get(name=uploaded.name)
+
             shot_text = "\n".join(f"  - Shot {i}: {a:.2f}s to {b:.2f}s ({b-a:.2f}s)" for i, (a, b) in enumerate(shots[:40]))
             prompt = f"""You are a documentary video editor picking transformative B-roll cuts for Fair Use commentary.
 Given the uploaded video "{vid.name}" and its clean shot boundaries:
@@ -382,16 +393,24 @@ Return ONLY a JSON object mapping scene_id -> {{
   "reason": string
 }}"""
 
-            resp = client.interactions.create(
-                model="gemini-helium",
-                input=[
-                    {"type": "video", "uri": uploaded.uri, "mime_type": "video/mp4"},
-                    {"type": "text", "text": prompt},
-                ],
-                response_format={"type": "text", "mime_type": "application/json"},
-                store=False,
-            )
-            raw = (getattr(resp, "output_text", "") or "").strip()
+            raw = ""
+            for edl_model in ("gemini-2.5-flash", "gemini-2.5-pro"):
+                try:
+                    resp = client.models.generate_content(
+                        model=edl_model,
+                        contents=[uploaded, prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=0.2,
+                        ),
+                    )
+                    raw = (getattr(resp, "text", "") or "").strip()
+                    if raw:
+                        break
+                except Exception as model_exc:
+                    print(f"[footage] EDL model {edl_model} note: {model_exc}", file=sys.stderr)
+
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw).strip()
             parsed = json.loads(raw) if raw else {}
             if isinstance(parsed, dict):
                 for sid, item in parsed.items():

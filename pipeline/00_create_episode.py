@@ -54,7 +54,8 @@ def call_gemini(prompt: str, api_key: str, model: str) -> dict:
     )
     if not text:
         raise RuntimeError("Empty Gemini response")
-    return json.loads(text)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()).strip()
+    return json.loads(cleaned)
 
 
 def main():
