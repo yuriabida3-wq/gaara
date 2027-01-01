@@ -52,7 +52,7 @@
       "Why Tesla Showing Optimus MISS Was the Smartest Part"
     ],
     "thumbnail_text": "ZERO TELEOP. REAL?",
-    "description": "An honest, no-hype review of Tesla's December 31, 2026 Optimus Gen 3 press release — analyzing both the 2m39s multi-task demo and the ~3m uncut 1v1 soccer video. We break down zero-teleoperation onboard vision, two-robot sofa carrying, unscripted dropped-ball recovery, 22-DoF hands vs Figure 03's tactile fingertips, and our Factory Cost-Per-Hour Test.\n\nDemo footage slots use a labeled synthetic calibration reel until swapped with your uploaded press clips in episodes/optimus-vs-figure03/assets/sources/.",
+    "description": "An honest, no-hype review of Tesla's December 31, 2026 Optimus Gen 3 press release — analyzing both the 2m39s multi-task demo and the ~3m uncut 1v1 soccer video. We break down zero-teleoperation onboard vision, two-robot sofa carrying, unscripted dropped-ball recovery, 22-DoF hands vs Figure 03's tactile fingertips, and our Factory Cost-Per-Hour Test.",
     "tags": [
       "Tesla Optimus Gen 3",
       "Optimus Uncut Demo",
@@ -62,7 +62,7 @@
       "Robotics Review",
       "Factory Automation"
     ],
-    "ai_disclosure_note": "Original script and engineering analysis citing Tesla's December 31, 2026 Optimus Gen 3 uncut releases and publicly reported Figure 03 specs. Calibration reel slots are clearly labeled until swapped with uploaded clips."
+    "ai_disclosure_note": "Original script and engineering analysis citing Tesla's December 31, 2026 Optimus Gen 3 uncut releases and publicly reported Figure 03 specs."
   },
   "scenes": [
     {
