@@ -81,7 +81,18 @@
       "short_hook": "Tesla says nobody controls these players",
       "sfx": "impact",
       "broll_query": "robot playing football",
-      "voice_style": "Close, curious, a short pause before the question."
+      "voice_style": "Close, curious, a short pause before the question.",
+      "footage_clip": {
+        "source_file": "videoplayback.mp4",
+        "start_sec": 10,
+        "end_sec": 13.5,
+        "display_mode": "spotlight_card",
+        "muted": true,
+        "source_label": "Footage: Tesla",
+        "callout_label": "TESLA'S CLAIM: NO TELEOP",
+        "crop_focus": "auto_track",
+        "license_note": "Short Tesla excerpt used with commentary"
+      }
     },
     {
       "id": "reveal",
@@ -116,7 +127,18 @@
       },
       "sfx": "whoosh",
       "broll_query": "outdoor football pitch",
-      "voice_style": "Clear and steady."
+      "voice_style": "Clear and steady.",
+      "footage_clip": {
+        "source_file": "videoplayback.mp4",
+        "start_sec": 7,
+        "end_sec": 10.5,
+        "display_mode": "spotlight_card",
+        "muted": true,
+        "source_label": "Footage: Tesla",
+        "callout_label": "OPTIMUS A vs B",
+        "crop_focus": "auto_track",
+        "license_note": "Short Tesla excerpt used with commentary"
+      }
     },
     {
       "id": "body",
@@ -144,7 +166,18 @@
       "short_hook": "Forget the goals. Watch the body.",
       "sfx": "ping",
       "broll_query": "humanoid robot walking",
-      "voice_style": "Lean in, explain simply."
+      "voice_style": "Lean in, explain simply.",
+      "footage_clip": {
+        "source_file": "videoplayback.mp4",
+        "start_sec": 75,
+        "end_sec": 78.5,
+        "display_mode": "spotlight_card",
+        "muted": true,
+        "source_label": "Footage: Tesla",
+        "callout_label": "RUN AND TURN",
+        "crop_focus": "auto_track",
+        "license_note": "Short Tesla excerpt used with commentary"
+      }
     },
     {
       "id": "work",
@@ -189,7 +222,18 @@
       "short_hook": "What Tesla didn't tell you",
       "sfx": "riser",
       "broll_query": "video editing timeline",
-      "voice_style": "Lower, serious, slow down."
+      "voice_style": "Lower, serious, slow down.",
+      "footage_clip": {
+        "source_file": "videoplayback.mp4",
+        "start_sec": 27,
+        "end_sec": 30.5,
+        "display_mode": "spotlight_card",
+        "muted": true,
+        "source_label": "Footage: Tesla",
+        "callout_label": "COMPANY VIDEO",
+        "crop_focus": "auto_track",
+        "license_note": "Short Tesla excerpt used with commentary"
+      }
     },
     {
       "id": "cost",
@@ -259,7 +303,18 @@
       },
       "sfx": "impact",
       "broll_query": "factory worker shift",
-      "voice_style": "Personal and honest."
+      "voice_style": "Personal and honest.",
+      "footage_clip": {
+        "source_file": "videoplayback.mp4",
+        "start_sec": 107,
+        "end_sec": 110.5,
+        "display_mode": "spotlight_card",
+        "muted": true,
+        "source_label": "Footage: Tesla",
+        "callout_label": "IMPRESSIVE, BUT A JOB?",
+        "crop_focus": "auto_track",
+        "license_note": "Short Tesla excerpt used with commentary"
+      }
     },
     {
       "id": "ask",
