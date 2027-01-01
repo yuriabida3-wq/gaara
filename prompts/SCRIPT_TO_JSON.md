@@ -24,8 +24,8 @@ Convert the verified research notes into a strict JSON object conforming to `sch
 7. **Dual-Format Output (16:9 Long-Form + 9:16 Shorts)**
    - For `format: "long"`, tag 3–5 self-contained climax scenes with `"export_short": true`.
    - Give every `export_short: true` scene a punchy 2-second **`short_hook`** (max 90 chars) so extracted vertical Shorts hook scrollers immediately.
-8. **Voice Direction for Gemini TTS (`Fenrir`) or Hybrid Human VO**
-   Add crisp, plain-English `voice_style` acting notes on every scene. Favor calm, measured documentary authority — zero frantic YouTuber shouting.
+8. **Human Spoken Narration & Voice Direction (`Charon` / `Fenrir` / Hybrid VO)**
+   Write narration for the ear: contractions ("don't", "here's"), varied sentence lengths (short 4-word punch + conversational 12-word thought), spelled-out decimals/units, and zero robotic clichés ("delve", "testament", "game-changer", "landscape"). Add warm, mic-close `voice_style` acting notes per scene.
 9. **The AI Grid × Farzad Blueprint & YouTube Monetization ("Swap Test")**
    - Always pick an explicit `style_blueprint` (`"ai_grid_farzad"`, `"head_to_head"`, `"deep_explainer"`, or `"post_mortem"`) so consecutive videos never feel clone-stamped.
    - For `ai_grid_farzad`: zero-fluff cold open + open loop → strip PR hype → repeating **Setup → Tension → Payoff** proof blocks → first-principles unit economics (cost-per-outcome & real bottlenecks) → decisive **"My Honest Take"**.

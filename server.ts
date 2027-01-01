@@ -33,7 +33,11 @@ HARD RULES:
 5. ANTI-HALLUCINATION: Extract sources from the pasted notes into sources[] with short IDs ("s1", "s2"...). Every non-bumper scene MUST cite one or more valid IDs from sources[] in source_ids. Do NOT invent numbers, dates, or quotes not supported by the notes; if a note lacks a URL, use the source domain or publisher URL only when explicitly provided, otherwise https://example.com/needs-source-url and flag it inside label.
 6. DYNAMIC BACKDROPS & B-ROLL: Set episode backdrop_theme to "auto" (or best fit from "studio", "space", "ai", "finance", "nature"). On every non-bumper scene, provide a concrete 2-4 word filmable stock query in broll_query matching what that scene literally discusses (e.g. "solar panel sunrise", "stock market board", "espresso pour kitchen", "server rack blue light") — avoid abstract words like "concept" or "innovation". Optionally set scene.backdrop_theme if that specific scene shifts setting, and media_kind ("auto", "photo", or "video").
 7. If format === "long", tag 3-5 self-contained climax scenes with export_short: true and include a punchy 2-second short_hook (<=90 chars) on each tagged scene.
-8. VOICE DIRECTION: Add crisp voice_style acting direction on every scene for calm, measured documentary pacing (no frantic hype shouting) compatible with Gemini TTS "Fenrir" or hybrid human recording.
+8. HUMAN SPOKEN NARRATION & VOICE DIRECTION:
+   - Write narration strictly for the ear, never like a written blog post: use contractions ("don't", "it's", "here's"), varied rhythm (a crisp 4-word punch followed by a conversational 12-word explanation), and occasional micro-questions.
+   - Spell out spoken units and decimals naturally in narration ("two-point-three kilowatt-hour", "twenty-two degrees of freedom") while keeping compact numbers in on-screen data labels.
+   - Ban stiff AI filler words ("delve", "testament", "landscape", "game-changer", "revolutionize", "seamless").
+   - Add crisp voice_style acting direction on every scene for natural, warm human microphone pacing (no robotic announcer stiffness) compatible with Gemini 3.8 TTS ("Charon" warm documentary / "Fenrir" crisp analyst).
 9. THE AI GRID × FARZAD BLUEPRINT & YOUTUBE MONETIZATION ("SWAP TEST"):
    - Populate style_blueprint ("ai_grid_farzad" | "head_to_head" | "deep_explainer" | "post_mortem") to keep structural variety across uploads.
    - Use calm, first-principles unit economics (cost-per-outcome, real bottlenecks) and hook-and-zoom-out framing (micro event → macro implications).
@@ -520,7 +524,8 @@ async function createApp() {
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
       pixabayConfigured: Boolean(process.env.PIXABAY_API_KEY?.trim()),
       pexelsConfigured: Boolean(process.env.PEXELS_API_KEY?.trim()),
-      ttsModel: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts',
+      ttsModel: process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
+      ttsVoice: process.env.GEMINI_TTS_VOICE || 'Charon',
     });
   });
 
@@ -578,6 +583,160 @@ async function createApp() {
     });
   });
 
+  app.post('/api/footage-search', async (req, res) => {
+    const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 100) : '';
+    const query = rawQuery || 'humanoid robot factory';
+    const pixabayKey = process.env.PIXABAY_API_KEY?.trim();
+    const pexelsKey = process.env.PEXELS_API_KEY?.trim();
+
+    interface VideoHit {
+      url: string;
+      thumbnail: string;
+      source: string;
+      author: string;
+      title: string;
+      duration: number;
+      license: string;
+    }
+
+    const runVideoSearch = async (qStr: string): Promise<VideoHit[]> => {
+      const tasks: Array<Promise<VideoHit[]>> = [];
+
+      if (pixabayKey) {
+        tasks.push(
+          fetchBrollJson(
+            `https://pixabay.com/api/videos/?key=${encodeURIComponent(pixabayKey)}&q=${encodeURIComponent(qStr)}&video_type=film&safesearch=true&order=popular&per_page=8`
+          ).then((d) =>
+            ((d?.hits || []) as Array<Record<string, unknown>>)
+              .map((h) => {
+                const vids = (h.videos || {}) as Record<string, { url?: string; thumbnail?: string }>;
+                const pick = vids.medium?.url ? vids.medium : vids.small?.url ? vids.small : vids.tiny;
+                return {
+                  url: String(pick?.url || ''),
+                  thumbnail: String(pick?.thumbnail || ''),
+                  source: 'Pixabay Video',
+                  author: String(h.user || 'Pixabay'),
+                  title: String(h.tags || qStr),
+                  duration: Number(h.duration || 10),
+                  license: 'Pixabay Content License (Royalty-free)',
+                };
+              })
+              .filter((x) => isSafeHttpsUrl(x.url))
+          )
+        );
+      }
+
+      if (pexelsKey) {
+        tasks.push(
+          fetchBrollJson(
+            `https://api.pexels.com/videos/search?query=${encodeURIComponent(qStr)}&per_page=6`,
+            { Authorization: pexelsKey }
+          ).then((d) =>
+            ((d?.videos || []) as Array<Record<string, unknown>>)
+              .map((v) => {
+                const files = (v.video_files || []) as Array<{ link?: string; width?: number; quality?: string }>;
+                const pick = files.find((f) => f.quality === 'hd' && Number(f.width || 0) <= 1920) || files[0];
+                const user = (v.user || {}) as { name?: string };
+                return {
+                  url: String(pick?.link || ''),
+                  thumbnail: String(v.image || ''),
+                  source: 'Pexels Video',
+                  author: String(user.name || 'Pexels'),
+                  title: String(v.url || qStr).split('/').filter(Boolean).pop()?.replace(/-/g, ' ') || qStr,
+                  duration: Number(v.duration || 10),
+                  license: 'Pexels License (Free commercial)',
+                };
+              })
+              .filter((x) => isSafeHttpsUrl(x.url))
+          )
+        );
+      }
+
+      if (BROLL_SPACE_RE.test(qStr) || /\brobot|mars|rover|iss|launch|rocket|starship|nasa\b/i.test(qStr)) {
+        tasks.push(
+          fetchBrollJson(
+            `https://images-api.nasa.gov/search?q=${encodeURIComponent(qStr)}&media_type=video&page_size=4`
+          ).then(async (d) => {
+            const items = ((d?.collection?.items || []) as Array<{
+              href?: string;
+              data?: Array<{ title?: string; center?: string }>;
+              links?: Array<{ rel?: string; href?: string }>;
+            }>).slice(0, 3);
+            const resolved = await Promise.allSettled(
+              items.map(async (item) => {
+                const meta = item.data?.[0] || {};
+                const thumb = (item.links?.find((l) => l.rel === 'preview')?.href || '').replace(/^http:\/\//i, 'https://');
+                if (!item.href) return null;
+                const safeHref = encodeURI(item.href.replace(/^http:\/\//i, 'https://'));
+                if (!isSafeHttpsUrl(safeHref)) return null;
+                const assetList = (await fetchBrollJson(safeHref)) as string[];
+                const rawMp4 =
+                  assetList.find((u) => /~medium\.mp4$/i.test(u)) ||
+                  assetList.find((u) => /~small\.mp4$/i.test(u)) ||
+                  assetList.find((u) => /\.mp4$/i.test(u));
+                if (!rawMp4) return null;
+                const mp4 = encodeURI(rawMp4.replace(/^http:\/\//i, 'https://'));
+                if (!isSafeHttpsUrl(mp4)) return null;
+                return {
+                  url: mp4,
+                  thumbnail: isSafeHttpsUrl(thumb) ? encodeURI(thumb) : '',
+                  source: 'NASA Public Domain',
+                  author: String(meta.center || 'NASA'),
+                  title: String(meta.title || qStr),
+                  duration: 15,
+                  license: 'Public domain / NASA',
+                };
+              })
+            );
+            return resolved
+              .filter((r): r is PromiseFulfilledResult<VideoHit | null> => r.status === 'fulfilled' && Boolean(r.value))
+              .map((r) => r.value as VideoHit);
+          })
+        );
+      }
+
+      tasks.push(
+        fetchBrollJson(
+          `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8` +
+            `&gsrsearch=${encodeURIComponent(`${qStr} filetype:video`)}&prop=imageinfo&iiprop=url|mime|size`
+        ).then((d) => {
+          const pages = Object.values((d?.query?.pages || {}) as Record<string, { title?: string; imageinfo?: Array<Record<string, unknown>> }>);
+          return pages
+            .map((p) => {
+              const info = p.imageinfo?.[0] || {};
+              const u = String(info.url || '');
+              return {
+                url: u,
+                thumbnail: '',
+                source: 'Wikimedia Video',
+                author: 'Wikimedia Commons',
+                title: String(p.title || qStr).replace(/^File:/i, ''),
+                duration: 12,
+                license: 'Creative Commons (Wikimedia)',
+              };
+            })
+            .filter((x) => isSafeHttpsUrl(x.url) && /\.(mp4|webm)(\?|$)/i.test(x.url));
+        })
+      );
+
+      const settled = await Promise.allSettled(tasks);
+      const found: VideoHit[] = [];
+      for (const s of settled) {
+        if (s.status === 'fulfilled') found.push(...s.value);
+      }
+      return found;
+    };
+
+    let clips = await runVideoSearch(query);
+    if (clips.length === 0) {
+      const single = extractBrollKeywords(query, 1) || query.split(/\s+/)[0];
+      if (single && single.toLowerCase() !== query.toLowerCase()) {
+        clips = await runVideoSearch(single);
+      }
+    }
+    return res.json({ query, clips: clips.slice(0, 12) });
+  });
+
   app.get('/api/episodes', (_req, res) => {
     try {
       if (!fs.existsSync(EPISODES_DIR)) {
@@ -626,6 +785,118 @@ async function createApp() {
       return res.status(500).json({ error: (err as Error).message });
     }
   });
+
+  app.post('/api/episodes/save', (req, res) => {
+    const ep = req.body?.episode;
+    if (!ep || typeof ep !== 'object' || !Array.isArray(ep.scenes) || ep.scenes.length === 0) {
+      return res.status(400).json({ error: 'Provide a valid episode with at least 1 scene.' });
+    }
+    const rawId = String(ep.id || '').trim().toLowerCase();
+    const safeId = sanitizeId(rawId);
+    if (!safeId || safeId.length < 2 || safeId.length > 64) {
+      return res.status(400).json({ error: 'Episode id must be 2-64 alphanumeric/hyphen characters.' });
+    }
+    const epDir = path.resolve(EPISODES_DIR, safeId);
+    if (!epDir.startsWith(EPISODES_DIR + path.sep)) {
+      return res.status(400).json({ error: 'Invalid episode path.' });
+    }
+    try {
+      fs.mkdirSync(epDir, { recursive: true });
+      fs.mkdirSync(path.join(epDir, 'assets', 'sources'), { recursive: true });
+      const target = path.join(epDir, 'episode.json');
+      const normalized = { ...ep, id: safeId, slug: ep.slug || safeId };
+      fs.writeFileSync(target, JSON.stringify(normalized, null, 2) + '\n', 'utf-8');
+      return res.json({ ok: true, id: safeId, path: `episodes/${safeId}/episode.json` });
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/episodes/:id/footage', (req, res) => {
+    const safeId = sanitizeId(req.params.id);
+    if (!safeId || safeId !== req.params.id) {
+      return res.status(400).json({ error: 'Invalid episode id.' });
+    }
+    const sourcesDir = path.resolve(EPISODES_DIR, safeId, 'assets', 'sources');
+    const publicDir = path.resolve(ROOT_DIR, 'public', 'assets', 'footage', safeId);
+    if (!sourcesDir.startsWith(EPISODES_DIR + path.sep)) {
+      return res.status(400).json({ error: 'Invalid path.' });
+    }
+    try {
+      const files: Array<{ name: string; previewUrl: string; sizeBytes: number }> = [];
+      if (fs.existsSync(sourcesDir)) {
+        fs.mkdirSync(publicDir, { recursive: true });
+        for (const entry of fs.readdirSync(sourcesDir, { withFileTypes: true })) {
+          if (!entry.isFile() || !/\.(mp4|mov|webm|m4v|mkv)$/i.test(entry.name)) continue;
+          const srcPath = path.join(sourcesDir, entry.name);
+          const pubPath = path.join(publicDir, entry.name);
+          if (!fs.existsSync(pubPath)) {
+            try {
+              fs.copyFileSync(srcPath, pubPath);
+            } catch {
+              // Ignore copy failure
+            }
+          }
+          const stat = fs.statSync(srcPath);
+          files.push({
+            name: entry.name,
+            previewUrl: fs.existsSync(pubPath) ? `/assets/footage/${safeId}/${entry.name}` : `/assets/footage/${entry.name}`,
+            sizeBytes: stat.size,
+          });
+        }
+      }
+      return res.json({ files });
+    } catch (err) {
+      return res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post(
+    '/api/episodes/:id/upload-footage',
+    express.raw({
+      type: ['video/mp4', 'video/quicktime', 'video/webm', 'application/octet-stream'],
+      limit: '60mb',
+    }),
+    (req, res) => {
+      const safeId = sanitizeId(req.params.id);
+      if (!safeId || safeId !== req.params.id || safeId.length < 2) {
+        return res.status(400).json({ error: 'Invalid episode id.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length < 1024) {
+        return res.status(400).json({ error: 'Upload a valid video file (at least 1 KB).' });
+      }
+
+      const rawName = typeof req.query.filename === 'string' ? req.query.filename : 'clip.mp4';
+      const parsed = path.parse(path.basename(rawName));
+      const ext = /\.(mp4|mov|webm|m4v)$/i.test(parsed.ext) ? parsed.ext.toLowerCase() : '.mp4';
+      const stem = (parsed.name || 'clip').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'clip';
+      const safeFilename = `${stem}${ext}`;
+
+      const sourcesDir = path.resolve(EPISODES_DIR, safeId, 'assets', 'sources');
+      const publicDir = path.resolve(ROOT_DIR, 'public', 'assets', 'footage', safeId);
+      if (!sourcesDir.startsWith(EPISODES_DIR + path.sep) || !publicDir.startsWith(path.resolve(ROOT_DIR, 'public') + path.sep)) {
+        return res.status(400).json({ error: 'Invalid target directory.' });
+      }
+
+      try {
+        fs.mkdirSync(sourcesDir, { recursive: true });
+        fs.mkdirSync(publicDir, { recursive: true });
+        const repoDest = path.join(sourcesDir, safeFilename);
+        const pubDest = path.join(publicDir, safeFilename);
+        fs.writeFileSync(repoDest, req.body);
+        fs.writeFileSync(pubDest, req.body);
+        return res.json({
+          ok: true,
+          filename: safeFilename,
+          previewUrl: `/assets/footage/${safeId}/${safeFilename}`,
+          repoPath: `episodes/${safeId}/assets/sources/${safeFilename}`,
+          sizeBytes: req.body.length,
+        });
+      } catch (err) {
+        return res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  );
 
   app.post('/api/generate-episode', async (req, res) => {
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
@@ -702,76 +973,112 @@ ${notes}`,
     }
   });
 
+  const cleanSpokenText = (raw: string): string => {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/(\d+)\s*-\s*DoF\b/gi, '$1 degree-of-freedom')
+      .replace(/\bDoF\b/g, 'degrees of freedom')
+      .replace(/\$(\d+(?:\.\d+)?)K\s*[–-]\s*\$?(\d+(?:\.\d+)?)K\b/gi, '$1 to $2 thousand dollars')
+      .replace(/\$(\d+(?:\.\d+)?)K\b/gi, '$1 thousand dollars')
+      .replace(/\bkWh\b/g, 'kilowatt-hour')
+      .replace(/\bkW\b/g, 'kilowatt')
+      .replace(/\bkg\b/g, 'kilograms')
+      .replace(/\bcm\b/g, 'centimeters')
+      .replace(/\bfps\b/gi, 'frames per second')
+      .replace(/~(\d+)/g, 'roughly $1')
+      .replace(/\s+[—–-]{1,2}\s+/g, '... ');
+  };
+
+  const injectNaturalBreaths = (spoken: string): string => {
+    const words = spoken.split(/\s+/).filter(Boolean);
+    if (words.length < 12 || spoken.includes('<breath>')) return spoken;
+    const parts = spoken.split(/(?<=[.!?])\s+(?=[A-Z])/);
+    if (parts.length >= 2 && parts[0].split(/\s+/).length >= 4) {
+      return `${parts[0]} <breath> ${parts.slice(1).join(' ')}`;
+    }
+    return spoken;
+  };
+
   app.post('/api/tts-audition', async (req, res) => {
-    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    const voiceStyle =
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const sceneDirection =
       typeof req.body?.voiceStyle === 'string' && req.body.voiceStyle.trim()
         ? req.body.voiceStyle.trim()
-        : 'Crisp, authoritative tech documentary narrator';
+        : '';
     const voice =
       typeof req.body?.voice === 'string' &&
-      ['Fenrir', 'Charon', 'Kore', 'Puck', 'Zephyr'].includes(req.body.voice)
+      ['Charon', 'Fenrir', 'Kore', 'Puck', 'Zephyr'].includes(req.body.voice)
         ? req.body.voice
-        : 'Fenrir';
+        : 'Charon';
 
-    if (!text) {
+    if (!rawText) {
       return res.status(400).json({ error: 'Provide narration text to audition.' });
     }
-    if (text.length > 1400) {
+    if (rawText.length > 1400) {
       return res.status(400).json({ error: 'Audition text must be 1,400 characters or fewer.' });
     }
     if (!process.env.GEMINI_API_KEY) {
       return res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to audition Fenrir.',
+        error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets to audition human narration.',
       });
     }
 
-    const requestedModel = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts';
-    const sdkModel = requestedModel.startsWith('gemini-3.8-')
-      ? requestedModel
-      : 'gemini-3.8-flash-lite-tts';
+    const basePersona =
+      'Natural human creator speaking calmly and thoughtfully close to a studio microphone — warm chest resonance, subtle conversational pauses, relaxed emphasis on key numbers, zero radio-announcer stiffness or robotic cadence';
+    const voiceStyle = sceneDirection ? `${basePersona}. Beat direction: ${sceneDirection}` : basePersona;
+    const spoken = cleanSpokenText(rawText);
 
-    try {
-      const interaction = await audioAi.interactions.create({
-        model: sdkModel,
-        input: [
-          {
-            type: 'text',
-            text,
-            annotations: [
+    const requestedModel = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
+    const primaryModel = requestedModel.startsWith('gemini-3.8-')
+      ? requestedModel
+      : 'gemini-3.8-flash-tts';
+    const modelCandidates = Array.from(new Set([primaryModel, 'gemini-3.8-flash-lite-tts']));
+
+    let lastErr = 'TTS audition failed.';
+    for (const sdkModel of modelCandidates) {
+      try {
+        const inputText = sdkModel === 'gemini-3.8-flash-tts' ? injectNaturalBreaths(spoken) : spoken;
+        const interaction = await audioAi.interactions.create({
+          model: sdkModel,
+          input: [
+            {
+              type: 'text',
+              text: inputText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: voiceStyle,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
               {
-                type: 'speech_metadata',
-                style: voiceStyle,
+                language: 'en-US',
+                voice,
               },
             ],
           },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: 'en-US',
-              voice,
-            },
-          ],
-        },
-        store: false,
-      });
+          store: false,
+        });
 
-      const audio = interaction.output_audio;
-      if (!audio?.data) {
-        return res.status(502).json({ error: 'TTS response contained no audio payload.' });
+        const audio = interaction.output_audio;
+        if (audio?.data) {
+          return res.json({
+            audioBase64: audio.data,
+            mimeType: audio.mime_type || 'audio/wav',
+            voice,
+            model: sdkModel,
+          });
+        }
+      } catch (err) {
+        lastErr = (err as Error)?.message || lastErr;
       }
-      return res.json({
-        audioBase64: audio.data,
-        mimeType: audio.mime_type || 'audio/wav',
-        voice,
-        model: sdkModel,
-      });
-    } catch (err) {
-      const msg = (err as Error)?.message || 'TTS audition failed.';
-      return res.status(502).json({ error: msg });
     }
+    return res.status(502).json({ error: lastErr });
   });
 
   const isProd = process.env.NODE_ENV === 'production';

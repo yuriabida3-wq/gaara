@@ -3,7 +3,9 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Loader2,
+  Save,
   Volume2,
 } from 'lucide-react';
 import {
@@ -37,9 +39,32 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
   const pal = ACCENT_PALETTES[accent];
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [auditionSceneId, setAuditionSceneId] = useState<string>(episode.scenes[0]?.id || '');
+  const [auditionVoice, setAuditionVoice] = useState<string>('Charon');
   const [auditionLoading, setAuditionLoading] = useState(false);
   const [auditionError, setAuditionError] = useState<string | null>(null);
+  const [auditionMeta, setAuditionMeta] = useState<string | null>(null);
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  const [savingEp, setSavingEp] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+
+  const handleSaveToWorkspace = async () => {
+    setSavingEp(true);
+    setSaveMsg(null);
+    try {
+      const resp = await fetch('/api/episodes/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ episode }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'Could not save episode');
+      setSaveMsg(`Saved to ${data.path}`);
+    } catch (err) {
+      setSaveMsg(`Error: ${(err as Error).message}`);
+    } finally {
+      setSavingEp(false);
+    }
+  };
 
   const copyCmd = async (key: string, text: string) => {
     try {
@@ -57,6 +82,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
   const handleAudition = async () => {
     if (!auditionScene) return;
     setAuditionError(null);
+    setAuditionMeta(null);
     setAuditionLoading(true);
     setAudioSrc(null);
     try {
@@ -66,7 +92,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
         body: JSON.stringify({
           text: auditionScene.narration,
           voiceStyle: auditionScene.voice_style,
-          voice: 'Fenrir',
+          voice: auditionVoice,
         }),
       });
       const data = await resp.json();
@@ -76,6 +102,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
       }
       if (data?.audioBase64) {
         setAudioSrc(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+        setAuditionMeta(`${data.voice || auditionVoice} via ${data.model || 'gemini-3.8-flash-tts'}`);
       }
     } catch (err) {
       setAuditionError((err as Error).message || 'Network error.');
@@ -124,7 +151,16 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              onClick={handleSaveToWorkspace}
+              disabled={savingEp}
+              className="sm:col-span-2 px-4 py-2.5 rounded-lg text-xs font-semibold text-[#04060b] flex items-center justify-center gap-1.5 hover:opacity-90 whitespace-nowrap disabled:opacity-60"
+              style={{ backgroundColor: pal.hex }}
+            >
+              {savingEp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              {savingEp ? 'Saving...' : `Save to Repo Workspace (episodes/${episode.id}/)`}
+            </button>
             <button
               onClick={() =>
                 downloadTextFile(
@@ -133,8 +169,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
                   'application/json'
                 )
               }
-              className="px-4 py-2.5 rounded-lg text-xs font-semibold text-[#04060b] flex items-center justify-center gap-1.5 hover:opacity-90 whitespace-nowrap"
-              style={{ backgroundColor: pal.hex }}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium text-white border border-white/15 hover:bg-white/5 flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               episode.json
@@ -150,20 +185,25 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               onClick={() =>
                 downloadTextFile('brief.md', generateBriefMarkdown(episode), 'text/markdown')
               }
-              className="px-4 py-2.5 rounded-lg text-xs font-medium text-white border border-white/15 hover:bg-white/5 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="sm:col-span-2 px-4 py-2 rounded-lg text-xs font-medium text-slate-300 border border-white/10 hover:bg-white/5 flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
-              brief.md
+              brief.md (Storyboard & Sources)
             </button>
           </div>
+          {saveMsg && (
+            <div className={`text-xs font-mono-num ${saveMsg.startsWith('Error:') ? 'text-rose-300' : 'text-emerald-300'}`}>
+              {saveMsg}
+            </div>
+          )}
         </section>
 
         {/* Server-side Gemini TTS Audition */}
         <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-4">
           <div>
-            <h2 className="text-base font-semibold text-white">Voice Audition (Fenrir)</h2>
+            <h2 className="text-base font-semibold text-white">Human Voice Audition</h2>
             <p className="text-xs text-slate-400 mt-1">
-              Synthesizes one scene server-side via Gemini TTS with your acting direction so you can tune pacing before rendering.
+              Synthesizes one scene server-side via Gemini 3.8 Voice Design + natural breath cadence so you can preview pacing before rendering.
             </p>
           </div>
 
@@ -178,6 +218,18 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
                   {String(i + 1).padStart(2, '0')} · {sc.id} ({sc.type})
                 </option>
               ))}
+            </select>
+            <select
+              value={auditionVoice}
+              onChange={(e) => setAuditionVoice(e.target.value)}
+              className="rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+              aria-label="Narrator voice"
+            >
+              <option value="Charon">Charon · Warm Human</option>
+              <option value="Fenrir">Fenrir · Crisp Analyst</option>
+              <option value="Puck">Puck · Conversational</option>
+              <option value="Kore">Kore · Calm Reporter</option>
+              <option value="Zephyr">Zephyr · Neutral</option>
             </select>
             <button
               onClick={handleAudition}
@@ -196,7 +248,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
           {auditionScene && (
             <div className="text-xs text-slate-400 leading-relaxed">
               <span className="text-slate-200 font-medium">Style:</span>{' '}
-              {auditionScene.voice_style || 'Default documentary narrator'}
+              {auditionScene.voice_style || 'Warm human creator microphone cadence'}
               <br />
               <span className="text-slate-200 font-medium">Line:</span> “{auditionScene.narration}”
             </div>
@@ -205,7 +257,14 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
           {auditionError && <p className="text-xs text-rose-300">{auditionError}</p>}
 
           {audioSrc && (
-            <audio controls src={audioSrc} className="w-full h-10" />
+            <div className="flex flex-col gap-1.5">
+              {auditionMeta && (
+                <span className="text-[11px] font-mono-num text-emerald-300">
+                  Playing: {auditionMeta}
+                </span>
+              )}
+              <audio controls src={audioSrc} className="w-full h-10" />
+            </div>
           )}
         </section>
 
@@ -218,42 +277,94 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
         </section>
       </div>
 
-      {/* Right: Termux Commands & GitHub Setup Checklist */}
+      {/* Right: One-Tap Cloud Render Shortcuts & Hybrid Script */}
       <div className="lg:col-span-6 flex flex-col gap-5">
         <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3.5">
           <div>
-            <h2 className="text-base font-semibold text-white">Termux Cloud Render Commands</h2>
+            <h2 className="text-base font-semibold text-white">Easy Cloud Render (No Terminal Needed)</h2>
             <p className="text-xs text-slate-400 mt-1">
-              Triggers <span className="font-mono-num">.github/workflows/render-episode.yml</span> (max-parallel: 10, defaults to <span className="font-mono-num">claude-fable-52-review</span>) and pulls final MP4s from GitHub Releases.
+              After saving your episode and syncing to GitHub, follow these 3 direct links:
             </p>
           </div>
 
-          <div className="flex flex-col gap-2.5">
-            {commands.map((item) => (
-              <div
-                key={item.key}
-                className="rounded-lg bg-[#050811] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-400 mb-0.5">{item.label}</div>
-                  <code className="block text-xs font-mono-num text-slate-100 truncate">
-                    {item.cmd}
-                  </code>
+          <div className="flex flex-col gap-2.5 text-xs">
+            <a
+              href={`https://github.com/yuriabida3-wq/gaara/tree/main/episodes`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg bg-[#050811] border border-white/12 hover:border-white/35 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white">1. Sync or Upload Custom Footage on GitHub</div>
+                <div className="text-slate-400 mt-0.5">
+                  Clips uploaded in <span className="text-white">Editor → Upload MP4</span> save into <span className="font-mono-num text-slate-200">episodes/{episode.id}/assets/sources/</span> — push changes or upload directly on GitHub
                 </div>
-                <button
-                  onClick={() => copyCmd(item.key, item.cmd)}
-                  className="w-8 h-8 rounded-md border border-white/12 flex items-center justify-center text-slate-300 hover:text-white shrink-0"
-                  aria-label={`Copy ${item.label}`}
-                >
-                  {copiedKey === item.key ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-300" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
               </div>
-            ))}
+              <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
+            </a>
+
+            <a
+              href="https://github.com/yuriabida3-wq/gaara/actions/workflows/render-episode.yml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg bg-[#050811] border border-white/12 hover:border-white/35 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white">2. Start Cloud MP4 Render</div>
+                <div className="text-slate-400 mt-0.5">
+                  Click <span className="text-white">Run workflow</span> → type <span className="font-mono-num text-emerald-300">{episode.id}</span> → pick <span className="font-mono-num text-slate-200">footage_mode: auto</span>
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 shrink-0" style={{ color: pal.hex }} />
+            </a>
+
+            <a
+              href="https://github.com/yuriabida3-wq/gaara/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg bg-[#050811] border border-white/12 hover:border-white/35 px-3.5 py-3 flex items-center justify-between gap-3 transition-colors"
+            >
+              <div>
+                <div className="font-semibold text-white">3. Download Finished MP4s &amp; Shorts</div>
+                <div className="text-slate-400 mt-0.5">
+                  Grab your 16:9 master MP4, auto-cut 9:16 Shorts, and <span className="font-mono-num text-slate-200">youtube_meta.txt</span>
+                </div>
+              </div>
+              <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
+            </a>
           </div>
+
+          <details className="pt-1">
+            <summary className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+              Optional: Terminal / Termux CLI commands
+            </summary>
+            <div className="flex flex-col gap-2 mt-2.5">
+              {commands.map((item) => (
+                <div
+                  key={item.key}
+                  className="rounded-lg bg-[#050811] border border-white/10 px-3.5 py-2 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-slate-400 mb-0.5">{item.label}</div>
+                    <code className="block text-xs font-mono-num text-slate-100 truncate">
+                      {item.cmd}
+                    </code>
+                  </div>
+                  <button
+                    onClick={() => copyCmd(item.key, item.cmd)}
+                    className="w-8 h-8 rounded-md border border-white/12 flex items-center justify-center text-slate-300 hover:text-white shrink-0"
+                    aria-label={`Copy ${item.label}`}
+                  >
+                    {copiedKey === item.key ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </details>
         </section>
 
         <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3">
@@ -263,10 +374,10 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               Push this repo to a private GitHub repository (2,000 free Linux minutes/month on <span className="font-mono-num">ubuntu-latest</span>).
             </li>
             <li>
-              Add <span className="font-mono-num">GEMINI_API_KEY</span> under <span className="text-white">Settings → Secrets and variables → Actions</span> for primary Fenrir narration. Without it, the pipeline falls back automatically to <span className="font-mono-num">edge-tts&gt;=7.4.3</span> with a 0-byte MP3 guard.
+              Add <span className="font-mono-num">GEMINI_API_KEY</span> under <span className="text-white">Settings → Secrets and variables → Actions</span> for primary <span className="font-mono-num">Charon</span> human narration. Without it, the pipeline falls back automatically to <span className="font-mono-num">edge-tts&gt;=7.4.3</span> (<span className="font-mono-num">AndrewMultilingualNeural</span>) with vocal mastering.
             </li>
             <li>
-              Optional: set repo variable <span className="font-mono-num">GEMINI_TTS_MODEL</span> (defaults to <span className="font-mono-num">gemini-2.5-flash-preview-tts</span>).
+              Optional: set repo variables <span className="font-mono-num">GEMINI_TTS_MODEL</span> (defaults to <span className="font-mono-num">gemini-3.8-flash-tts</span>) and <span className="font-mono-num">GEMINI_TTS_VOICE</span> (defaults to <span className="font-mono-num">Charon</span>).
             </li>
             <li>
               Temporary scene chunk artifacts expire after <span className="font-mono-num">1 day</span> to stay well under the 500 MB Actions Artifacts cap.

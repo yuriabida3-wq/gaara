@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'Episode folder name (claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
+        description: 'Episode folder name (optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
         required: true
-        default: 'claude-fable-52-review'
+        default: 'optimus-vs-figure03'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -38,6 +38,21 @@ on:
         description: 'Ducked background music level (0.02 to 0.45)'
         required: false
         default: '0.15'
+      footage_mode:
+        description: 'Real-footage clips in assets/sources/ (auto uses PySceneDetect + Gemini EDL)'
+        type: choice
+        options:
+          - auto
+          - manual_only
+          - off
+        default: 'auto'
+      transition_mode:
+        description: 'Cut style between scenes (hard is fastest lossless; xfade adds 0.22s smooth dissolves)'
+        type: choice
+        options:
+          - hard
+          - xfade
+        default: 'hard'
 
 permissions:
   contents: write
@@ -119,10 +134,46 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
 
+      - name: Cache smart footage EDL & sliced clips
+        if: inputs.footage_mode != 'off'
+        uses: actions/cache@v4
+        with:
+          path: .cache/footage
+          key: footage-${{ inputs.episode_id }}-${{ hashFiles(format('episodes/{0}/episode.json', inputs.episode_id), format('episodes/{0}/assets/sources/*', inputs.episode_id)) }}
+          restore-keys: |
+            footage-${{ inputs.episode_id }}-
+            footage-
+
+      - name: Slice transformative real-footage clips (PySceneDetect + Gemini EDL + FFmpeg)
+        if: inputs.footage_mode != 'off'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -d "episodes/${{ inputs.episode_id }}/assets/sources" ] && [ -n "$(ls -A "episodes/${{ inputs.episode_id }}/assets/sources" 2>/dev/null)" ]; then
+            pip install --upgrade "scenedetect[opencv-headless]" || echo "warn: scenedetect install skipped, using FFmpeg fallback"
+          fi
+          ASPECT_ARG=$([ "${{ inputs.aspect }}" = "16:9" ] && echo "16:9" || echo "9:16")
+          python3 pipeline/02b_ingest_broll.py \
+            "episodes/${{ inputs.episode_id }}/episode.json" \
+            --out "out/footage" \
+            --aspect "$ASPECT_ARG" \
+            --mode "${{ inputs.footage_mode || 'auto' }}" \
+            --cache ".cache/footage" || true
+
+      - name: Upload sliced footage clips (1-day retention)
+        if: inputs.footage_mode != 'off'
+        uses: actions/upload-artifact@v4
+        with:
+          name: footage-${{ inputs.episode_id }}
+          path: out/footage
+          retention-days: 1
+          if-no-files-found: ignore
+
       - name: Generate continuous voice master + exact word timings + procedural SFX
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts' }}
+          GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
+          GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Charon' }}
           ENABLE_WHISPER: ${{ inputs.enable_whisper && '1' || '0' }}
         run: |
           python3 pipeline/02_audio.py \
@@ -205,6 +256,14 @@ jobs:
           name: assets-${{ inputs.episode_id }}
           path: out/assets
 
+      - name: Download sliced real-footage clips
+        if: inputs.footage_mode != 'off'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: footage-${{ inputs.episode_id }}
+          path: out/footage
+
       - name: Compile standalone HyperFrames scene HTML
         run: |
           ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
@@ -214,6 +273,7 @@ jobs:
             --aspect "${{ matrix.aspect }}" \
             --timings "out/audio/timings.json" \
             --assets "out/assets" \
+            --footage "out/footage" \
             --out "out/scene_${ASPECT_TAG}"
 
       - name: Cache HyperFrames CLI & Playwright Chromium
@@ -288,6 +348,7 @@ jobs:
       - name: Stitch lossless MP4s, mix -14 LUFS master + ducked music, extract Shorts & QA gate
         env:
           MUSIC_VOLUME: ${{ inputs.music_volume || '0.15' }}
+          TRANSITION_MODE: ${{ inputs.transition_mode || 'hard' }}
         run: |
           mkdir -p out/release
           for ASPECT in ${{ join(fromJson(needs.prepare.outputs.aspects), ' ') }}; do

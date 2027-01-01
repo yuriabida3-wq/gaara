@@ -132,6 +132,28 @@
             "type": "string",
             "enum": ["none", "starship_full", "raptor_cluster", "starship_reentry", "booster_catch", "ai_core"]
           },
+          "footage_clip": {
+            "type": "object",
+            "required": ["source_file", "start_sec", "end_sec"],
+            "properties": {
+              "source_file": { "type": "string", "minLength": 1, "maxLength": 400 },
+              "start_sec": { "type": "number", "minimum": 0 },
+              "end_sec": { "type": "number", "minimum": 0.5 },
+              "display_mode": {
+                "type": "string",
+                "enum": ["spotlight_card", "split_compare", "punch_cutaway", "backdrop_scrim"]
+              },
+              "muted": { "type": "boolean" },
+              "source_label": { "type": "string", "maxLength": 120 },
+              "callout_label": { "type": "string", "maxLength": 80 },
+              "crop_focus": {
+                "type": "string",
+                "enum": ["auto_track", "center", "left", "right", "top"]
+              },
+              "cut_at_pct": { "type": "number", "minimum": 0, "maximum": 85 },
+              "license_note": { "type": "string", "maxLength": 120 }
+            }
+          },
           "broll_query": { "type": "string", "maxLength": 120 },
           "backdrop_theme": {
             "type": "string",

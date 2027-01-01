@@ -59,15 +59,61 @@ function main() {
     return found;
   });
 
-  // 1. Lossless video concat (no re-encoding artifacts)
-  const listPath = path.join(outDir, `concat_${aspectTag}.txt`);
-  fs.writeFileSync(
-    listPath,
-    mp4Files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
-    'utf-8'
-  );
+  // 1. Stitch video chunks (lossless copy by default, or subtle xfade dissolve when TRANSITION_MODE=xfade)
   const silentVideo = path.join(outDir, `video_silent_${aspectTag}.mp4`);
-  runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+  const useXfade = process.env.TRANSITION_MODE === 'xfade' && mp4Files.length >= 2;
+  if (useXfade) {
+    try {
+      const fadeDur = 0.22;
+      const durs = mp4Files.map((_, idx) => Number(timings.scenes?.[idx]?.duration || episode.scenes[idx]?.duration_sec || 4));
+      const fInputs = [];
+      mp4Files.forEach((f) => fInputs.push('-i', f));
+      const filterChain = [];
+      let prevLabel = '[0:v]';
+      let offset = Math.max(0.2, durs[0] - fadeDur);
+      for (let i = 1; i < mp4Files.length; i++) {
+        const outLabel = i === mp4Files.length - 1 ? '[vout]' : `[vx${i}]`;
+        filterChain.push(`${prevLabel}[${i}:v]xfade=transition=fade:duration=${fadeDur.toFixed(2)}:offset=${offset.toFixed(3)}${outLabel}`);
+        prevLabel = outLabel;
+        offset += Math.max(0.2, durs[i] - fadeDur);
+      }
+      console.log(`[stitch] Applying smooth ${fadeDur}s xfade transitions across ${mp4Files.length} scenes.`);
+      runFfmpeg([
+        '-y',
+        ...fInputs,
+        '-filter_complex',
+        filterChain.join(';'),
+        '-map',
+        '[vout]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-pix_fmt',
+        'yuv420p',
+        silentVideo,
+      ]);
+    } catch (err) {
+      console.warn(`[stitch] xfade fallback to lossless concat: ${err.message}`);
+      const listPath = path.join(outDir, `concat_${aspectTag}.txt`);
+      fs.writeFileSync(
+        listPath,
+        mp4Files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
+        'utf-8'
+      );
+      runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+    }
+  } else {
+    const listPath = path.join(outDir, `concat_${aspectTag}.txt`);
+    fs.writeFileSync(
+      listPath,
+      mp4Files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
+      'utf-8'
+    );
+    runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+  }
 
   // 2. Mix ONE continuous voice master + timed studio micro-SFX
   const inputs = ['-i', voiceMaster];

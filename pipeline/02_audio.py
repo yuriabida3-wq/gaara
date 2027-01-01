@@ -1,29 +1,41 @@
 #!/usr/bin/env python3
 """
-TechPulse Studio — Pipeline 02: Continuous Audio Master + Procedural SFX
-Primary TTS:  Gemini TTS (Fenrir voice) via google-genai, SHA-256 cached, exponential backoff.
-              Model configurable via GEMINI_TTS_MODEL (default: gemini-2.5-flash-preview-tts;
-              also supports gemini-3.8-flash-lite-tts / gemini-3.8-flash-tts).
-Fallback 1:   edge-tts >= 7.4.3 (CRITICAL: <=7.2.8 fails with HTTP 403 Sec-MS-GEC v2!)
-              Includes strict 0-byte / tiny MP3 guard.
+TechPulse Studio — Pipeline 02: Human-Cadence Audio Master + Procedural SFX
+Primary TTS:  Gemini TTS (default: gemini-3.8-flash-tts, Charon voice) via v1beta
+              Interactions API (Voice Design + subtle <breath> micro-pauses), SHA-256
+              cached, automatic cascade -> gemini-3.8-flash-lite-tts -> gemini-2.5-flash-preview-tts.
+Fallback 1:   edge-tts >= 7.4.3 (en-US-AndrewMultilingualNeural at calm -3% cadence;
+              CRITICAL: <=7.2.8 fails with HTTP 403 Sec-MS-GEC v2) + empty-MP3 guard.
 Fallback 2:   Optional local Kokoro-82M (kokoro-onnx) if KOKORO_MODEL_PATH + KOKORO_VOICES_PATH exist.
 Fallback 3:   Deterministic silence track (so CI smoke tests never crash if no TTS keys are set).
 
-Outputs in <out_dir>:
-  - voice_master.wav (48kHz stereo, loudnorm -14 LUFS)
-  - sfx/{impact,whoosh,riser,ping}.wav (procedural FFmpeg studio micro-SFX)
-  - timings.json (exact per-scene start/duration + proportional word timings)
+Audio Mastering:
+  Each spoken chunk passes through a gentle broadcast voice chain (72Hz high-pass,
+  180Hz proximity warmth, 2.8kHz presence, 6.8kHz soft de-essing, light vocal
+  compression, and 15ms/40ms anti-click fades) with natural trailing breath room
+  before final -14 LUFS loudness normalization.
 """
 import argparse
 import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import wave
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+AUDIO_PIPELINE_REV = "v3-human-38"
+
+HUMAN_BASE_STYLE = (
+    "Natural human creator speaking calmly and thoughtfully close to a studio microphone — "
+    "warm chest resonance, subtle conversational pauses, relaxed emphasis on key numbers, "
+    "zero radio-announcer stiffness or robotic cadence"
+)
 
 
 def run(cmd):
@@ -45,6 +57,50 @@ def ffprobe_duration(path: Path) -> float:
         text=True,
     ).strip()
     return float(out)
+
+
+def clean_for_spoken_words(raw: str) -> str:
+    """Normalize shorthand units, ranges, and punctuation so any TTS speaks naturally."""
+    t = " ".join((raw or "").split())
+    if not t:
+        return ""
+    t = re.sub(r"(\d+)\s*-\s*DoF\b", r"\1 degree-of-freedom", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bDoF\b", "degrees of freedom", t)
+    t = re.sub(
+        r"\$(\d+(?:\.\d+)?)K\s*[–-]\s*\$?(\d+(?:\.\d+)?)K\b",
+        r"\1 to \2 thousand dollars",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"\$(\d+(?:\.\d+)?)K\b", r"\1 thousand dollars", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bkWh\b", "kilowatt-hour", t)
+    t = re.sub(r"\bkW\b", "kilowatt", t)
+    t = re.sub(r"\bkg\b", "kilograms", t)
+    t = re.sub(r"\bcm\b", "centimeters", t)
+    t = re.sub(r"\bfps\b", "frames per second", t, flags=re.IGNORECASE)
+    t = re.sub(r"~(\d+)", r"roughly \1", t)
+    # Turn hard dashes into natural breath punctuation
+    t = re.sub(r"\s+[—–-]{1,2}\s+", "... ", t)
+    return t
+
+
+def inject_natural_breaths(spoken: str) -> str:
+    """Insert 1 subtle <breath> cue on multi-sentence blocks for gemini-3.8-flash-tts."""
+    words = spoken.split()
+    if len(words) < 12 or "<breath>" in spoken:
+        return spoken
+    # Add at most one <breath> before a clear mid-line sentence transition
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z])", spoken, maxsplit=2)
+    if len(parts) >= 2 and len(parts[0].split()) >= 4:
+        return f"{parts[0]} <breath> {' '.join(parts[1:])}"
+    return spoken
+
+
+def build_voice_style(scene_style: str) -> str:
+    extra = (scene_style or "").strip()
+    if not extra:
+        return HUMAN_BASE_STYLE
+    return f"{HUMAN_BASE_STYLE}. Beat direction: {extra}"
 
 
 def generate_sfx(sfx_dir: Path):
@@ -94,88 +150,174 @@ def generate_sfx(sfx_dir: Path):
             run(cmd)
 
 
-def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: str) -> bool:
+def _post_v1beta_interaction(api_key: str, payload: dict) -> bytes | None:
+    req = Request(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+            "User-Agent": "aistudio-build",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=45) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    b64 = (body.get("output_audio") or {}).get("data")
+    if not b64:
+        for step in body.get("steps") or []:
+            if step.get("type") == "model_output":
+                for item in step.get("content") or []:
+                    if item.get("type") == "audio" and item.get("data"):
+                        b64 = item["data"]
+                        break
+    return base64.b64decode(b64) if b64 else None
+
+
+def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: str) -> str | None:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        return False
+        return None
+
     try:
         from google import genai
         from google.genai import types
     except ImportError:
-        print("[audio] google-genai not installed, skipping Gemini TTS", file=sys.stderr)
-        return False
+        genai = None
+        types = None
 
-    client = genai.Client(api_key=api_key)
-    prompt = f"[Voice direction: {style}]\n{text}" if style else text
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return None
 
-    for attempt in range(4):
+    voice_style = build_voice_style(style)
+    candidates = []
+    for m in (model_name, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"):
+        if m and m not in candidates:
+            candidates.append(m)
+
+    v1beta_client = None
+    default_client = None
+    if genai is not None and types is not None:
         try:
-            # Support modern Interactions API for gemini-3.8-* models
-            if model_name.startswith("gemini-3.8-") and hasattr(client, "interactions"):
-                inter = client.interactions.create(
-                    model=model_name,
-                    input=[
-                        {
-                            "type": "text",
-                            "text": text,
-                            "annotations": [{"type": "speech_metadata", "style": style or "Crisp documentary host"}],
-                        }
-                    ],
-                    response_format={"type": "audio"},
-                    generation_config={"speech_config": [{"language": "en-US", "voice": voice}]},
-                    store=False,
-                )
-                audio = getattr(inter, "output_audio", None)
-                if audio and getattr(audio, "data", None):
-                    raw = base64.b64decode(audio.data)
-                    out_wav.write_bytes(raw)
-                    return out_wav.stat().st_size > 1024
-
-            # Standard models.generate_content path for gemini-2.5-flash-preview-tts
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_modalities=["AUDIO"],
-                    speech_config=types.SpeechConfig(
-                        voice_config=types.VoiceConfig(
-                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-                        )
-                    ),
+            v1beta_client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    api_version="v1beta",
+                    headers={"User-Agent": "aistudio-build"},
                 ),
             )
-            parts = resp.candidates[0].content.parts
-            for p in parts:
-                inline = getattr(p, "inline_data", None)
-                if inline and inline.data:
-                    pcm = inline.data if isinstance(inline.data, (bytes, bytearray)) else base64.b64decode(inline.data)
-                    # Check if already RIFF WAV
-                    if pcm[:4] == b"RIFF":
-                        out_wav.write_bytes(pcm)
+        except Exception:
+            v1beta_client = genai.Client(api_key=api_key)
+        default_client = genai.Client(api_key=api_key)
+
+    for cand_model in candidates:
+        cand_text = inject_natural_breaths(spoken) if cand_model == "gemini-3.8-flash-tts" else spoken
+        for attempt in range(3):
+            try:
+                if cand_model.startswith("gemini-3.8-"):
+                    payload = {
+                        "model": cand_model,
+                        "input": [
+                            {
+                                "type": "text",
+                                "text": cand_text,
+                                "annotations": [{"type": "speech_metadata", "style": voice_style}],
+                            }
+                        ],
+                        "response_format": {"type": "audio"},
+                        "generation_config": {"speech_config": [{"language": "en-US", "voice": voice}]},
+                        "store": False,
+                    }
+                    raw_audio: bytes | None = None
+                    if v1beta_client is not None and hasattr(v1beta_client, "interactions"):
+                        try:
+                            inter = v1beta_client.interactions.create(**payload)
+                            audio = getattr(inter, "output_audio", None)
+                            if audio and getattr(audio, "data", None):
+                                d = audio.data
+                                raw_audio = d if isinstance(d, (bytes, bytearray)) else base64.b64decode(d)
+                        except Exception as sdk_exc:
+                            if "429" in str(sdk_exc) or "RESOURCE_EXHAUSTED" in str(sdk_exc):
+                                raise
+                            raw_audio = _post_v1beta_interaction(api_key, payload)
                     else:
-                        with wave.open(str(out_wav), "wb") as wf:
-                            wf.setnchannels(1)
-                            wf.setsampwidth(2)
-                            wf.setframerate(24000)
-                            wf.writeframes(pcm)
-                    return out_wav.stat().st_size > 1024
-        except Exception as exc:
-            err_s = str(exc)
-            if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
-                wait = 2 ** (attempt + 1)
-                print(f"[audio] Gemini 429 rate limit, retrying in {wait}s...", file=sys.stderr)
-                time.sleep(wait)
-                continue
-            print(f"[audio] Gemini TTS error ({model_name}): {exc}", file=sys.stderr)
-            break
-    return False
+                        raw_audio = _post_v1beta_interaction(api_key, payload)
+
+                    if raw_audio and len(raw_audio) > 1024:
+                        if raw_audio[:4] == b"RIFF":
+                            out_wav.write_bytes(raw_audio)
+                        else:
+                            with wave.open(str(out_wav), "wb") as wf:
+                                wf.setnchannels(1)
+                                wf.setsampwidth(2)
+                                wf.setframerate(24000)
+                                wf.writeframes(raw_audio)
+                        return cand_model
+
+                elif default_client is not None and types is not None:
+                    # Standard models.generate_content path for gemini-2.5-flash-preview-tts
+                    prompt = f"Read aloud naturally in this voice — {voice_style}:\n\n{spoken}"
+                    resp = default_client.models.generate_content(
+                        model=cand_model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_modalities=["AUDIO"],
+                            speech_config=types.SpeechConfig(
+                                voice_config=types.VoiceConfig(
+                                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                                )
+                            ),
+                        ),
+                    )
+                    parts = resp.candidates[0].content.parts
+                    for p in parts:
+                        inline = getattr(p, "inline_data", None)
+                        if inline and inline.data:
+                            pcm = (
+                                inline.data
+                                if isinstance(inline.data, (bytes, bytearray))
+                                else base64.b64decode(inline.data)
+                            )
+                            if pcm[:4] == b"RIFF":
+                                out_wav.write_bytes(pcm)
+                            else:
+                                with wave.open(str(out_wav), "wb") as wf:
+                                    wf.setnchannels(1)
+                                    wf.setsampwidth(2)
+                                    wf.setframerate(24000)
+                                    wf.writeframes(pcm)
+                            if out_wav.stat().st_size > 1024:
+                                return cand_model
+            except HTTPError as http_err:
+                body_txt = ""
+                try:
+                    body_txt = http_err.read().decode("utf-8", errors="ignore")[:180]
+                except Exception:
+                    pass
+                if http_err.code == 429:
+                    wait = 2 ** (attempt + 1)
+                    print(f"[audio] Gemini {cand_model} 429, retrying in {wait}s...", file=sys.stderr)
+                    time.sleep(wait)
+                    continue
+                print(f"[audio] Gemini REST error ({cand_model} {http_err.code}): {body_txt}", file=sys.stderr)
+                break
+            except (URLError, Exception) as exc:
+                err_s = str(exc)
+                if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
+                    wait = 2 ** (attempt + 1)
+                    print(f"[audio] Gemini 429 rate limit ({cand_model}), retrying in {wait}s...", file=sys.stderr)
+                    time.sleep(wait)
+                    continue
+                print(f"[audio] Gemini TTS error ({cand_model}): {exc}", file=sys.stderr)
+                break
+    return None
 
 
-def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") -> tuple[bool, list[dict]]:
+def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewMultilingualNeural") -> tuple[bool, list[dict]]:
     tmp_mp3 = out_wav.with_suffix(".edge.mp3")
     words_out: list[dict] = []
     try:
-        # Enforce installed edge-tts version check (>=7.4.3)
         import importlib.metadata
         ver = importlib.metadata.version("edge-tts")
         parts = tuple(int(x) for x in ver.split(".")[:3] if x.isdigit())
@@ -188,12 +330,22 @@ def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") 
     except Exception:
         return False, []
 
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return False, []
+
     try:
         import asyncio
         import edge_tts
 
-        async def _run_edge():
-            comm = edge_tts.Communicate(text, voice, boundary="WordBoundary")
+        async def _run_edge(selected_voice: str):
+            comm = edge_tts.Communicate(
+                spoken,
+                selected_voice,
+                rate="-3%",
+                pitch="-1Hz",
+                boundary="WordBoundary",
+            )
             audio_buf = bytearray()
             local_words: list[dict] = []
             async for chunk in comm.stream():
@@ -201,7 +353,6 @@ def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") 
                 if ctype == "audio":
                     audio_buf.extend(chunk["data"])
                 elif ctype == "WordBoundary":
-                    # edge-tts returns offset & duration in 100-nanosecond ticks
                     w_start = float(chunk.get("offset", 0)) / 10_000_000.0
                     w_dur = float(chunk.get("duration", 0)) / 10_000_000.0
                     w_txt = str(chunk.get("text") or "").strip()
@@ -214,14 +365,19 @@ def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewNeural") 
             tmp_mp3.write_bytes(bytes(audio_buf))
             return local_words
 
-        try:
-            words_out = asyncio.run(_run_edge())
-        except TypeError:
-            # Older 7.x edge-tts signature fallback (still valid >=7.4.3 without boundary kwarg)
-            run(["edge-tts", "--voice", voice, "--text", text, "--write-media", str(tmp_mp3)])
-            words_out = []
+        for edge_voice in (voice, "en-US-AndrewNeural"):
+            try:
+                words_out = asyncio.run(_run_edge(edge_voice))
+                if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
+                    break
+            except TypeError:
+                run(["edge-tts", "--voice", edge_voice, "--rate=-3%", "--text", spoken, "--write-media", str(tmp_mp3)])
+                words_out = []
+                if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
+                    break
+            except Exception:
+                continue
 
-        # CRITICAL 0-byte / tiny MP3 guard
         if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 1500:
             print(f"[audio] edge-tts produced empty/tiny MP3 ({tmp_mp3.stat().st_size if tmp_mp3.exists() else 0} bytes)", file=sys.stderr)
             return False, []
@@ -276,7 +432,7 @@ def synth_kokoro(text: str, out_wav: Path) -> bool:
         from kokoro_onnx import Kokoro
 
         kokoro = Kokoro(model_path, voices_path)
-        samples, sr = kokoro.create(text, voice="am_fenrir", speed=1.02, lang="en-us")
+        samples, sr = kokoro.create(clean_for_spoken_words(text), voice="am_fenrir", speed=0.98, lang="en-us")
         sf.write(str(out_wav), samples, sr)
         return out_wav.exists() and out_wav.stat().st_size > 2048
     except Exception as exc:
@@ -299,13 +455,43 @@ def build_word_timings(text: str, start: float, duration: float):
     return out
 
 
+def master_chunk(src_wav: Path, dest_wav: Path, raw_dur: float, final_dur: float, is_silence: bool):
+    if is_silence:
+        run([
+            "ffmpeg", "-y", "-i", str(src_wav),
+            "-af", f"apad=whole_dur={final_dur:.3f}",
+            "-t", f"{final_dur:.3f}",
+            "-ar", "48000", "-ac", "2",
+            str(dest_wav),
+        ])
+        return
+
+    fade_out_st = max(0.05, raw_dur - 0.04)
+    af = (
+        "highpass=f=72,"
+        "equalizer=f=180:t=q:w=1.2:g=2.0,"
+        "equalizer=f=2800:t=q:w=1.4:g=1.2,"
+        "equalizer=f=6800:t=q:w=1.8:g=-1.5,"
+        "acompressor=threshold=-20dB:ratio=2.2:attack=15:release=160:makeup=1.4,"
+        f"afade=t=in:ss=0:d=0.015,afade=t=out:st={fade_out_st:.3f}:d=0.04,"
+        f"apad=whole_dur={final_dur:.3f}"
+    )
+    run([
+        "ffmpeg", "-y", "-i", str(src_wav),
+        "-af", af,
+        "-t", f"{final_dur:.3f}",
+        "-ar", "48000", "-ac", "2",
+        str(dest_wav),
+    ])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("episode_json")
     parser.add_argument("--out", required=True)
     parser.add_argument("--cache", default=".cache/tts")
-    parser.add_argument("--voice", default=os.environ.get("GEMINI_TTS_VOICE", "Fenrir"))
-    parser.add_argument("--model", default=os.environ.get("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts"))
+    parser.add_argument("--voice", default=os.environ.get("GEMINI_TTS_VOICE", "Charon"))
+    parser.add_argument("--model", default=os.environ.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts"))
     parser.add_argument("--edge-fallback", action="store_true", default=True)
     parser.add_argument("--whisper", action="store_true", default=os.environ.get("ENABLE_WHISPER", "0") == "1")
     parser.add_argument("--whisper-model", default=os.environ.get("WHISPER_MODEL", "base.en"))
@@ -332,15 +518,19 @@ def main():
         style = (scene.get("voice_style") or "").strip()
         min_dur = float(scene.get("duration_sec") or 4.0)
 
-        cache_key = hashlib.sha256(f"{args.model}|{args.voice}|{style}|{text}".encode("utf-8")).hexdigest()[:20]
+        cache_key = hashlib.sha256(
+            f"{AUDIO_PIPELINE_REV}|{args.model}|{args.voice}|{style}|{text}".encode("utf-8")
+        ).hexdigest()[:20]
         cached_wav = cache_dir / f"{cache_key}.wav"
         cached_words_file = cache_dir / f"{cache_key}.words.json"
         provider = "cache"
         rel_words: list[dict] = []
 
         if not cached_wav.exists() or cached_wav.stat().st_size < 2048:
-            if text and synth_gemini(text, style, cached_wav, args.model, args.voice):
-                provider = f"gemini:{args.model}"
+            used_gemini = synth_gemini(text, style, cached_wav, args.model, args.voice) if text else None
+            if used_gemini:
+                provider = f"gemini:{used_gemini}"
+                time.sleep(0.4)
             elif text and args.edge_fallback:
                 ok_edge, rel_words = synth_edge_tts(text, cached_wav)
                 if ok_edge:
@@ -369,18 +559,12 @@ def main():
                 rel_words = []
 
         raw_dur = ffprobe_duration(cached_wav)
-        final_dur = max(min_dur, raw_dur + 0.18)
+        breath_pad = 0.14 if scene.get("type") == "chapter_bumper" else 0.26
+        final_dur = max(min_dur, raw_dur + breath_pad)
 
         norm_wav = chunks_dir / f"{idx:03d}_{sid}.wav"
-        run([
-            "ffmpeg", "-y", "-i", str(cached_wav),
-            "-af", f"apad=whole_dur={final_dur:.3f}",
-            "-t", f"{final_dur:.3f}",
-            "-ar", "48000", "-ac", "2",
-            str(norm_wav),
-        ])
+        master_chunk(cached_wav, norm_wav, raw_dur, final_dur, is_silence=(provider == "silence"))
 
-        # Choose most accurate word timestamps available
         timing_source = "weighted-estimate"
         words: list[dict] = []
         if rel_words:

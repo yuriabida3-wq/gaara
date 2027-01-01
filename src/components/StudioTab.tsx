@@ -28,6 +28,7 @@ interface StudioTabProps {
   onLoadHelium: () => void;
   onLoadStarship: () => void;
   onLoadFable: () => void;
+  onLoadOptimus: () => void;
   onOpenPreview: () => void;
 }
 
@@ -53,6 +54,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onLoadHelium,
   onLoadStarship,
   onLoadFable,
+  onLoadOptimus,
   onOpenPreview,
 }) => {
   const [notes, setNotes] = useState(STARTER_NOTES);
@@ -280,6 +282,13 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {loading ? 'Generating...' : 'Generate Episode'}
+            </button>
+            <button
+              type="button"
+              onClick={onLoadOptimus}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-emerald-200 border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+            >
+              Optimus Gen 3 Uncut Review
             </button>
             <button
               type="button"

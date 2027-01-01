@@ -14,6 +14,12 @@ export type Model3DType =
   | 'starship_reentry'
   | 'booster_catch'
   | 'ai_core';
+export type FootageDisplayMode =
+  | 'spotlight_card'
+  | 'split_compare'
+  | 'punch_cutaway'
+  | 'backdrop_scrim';
+export type FootageCropFocus = 'auto_track' | 'center' | 'left' | 'right' | 'top';
 export type EpisodeFormat = 'short' | 'long';
 export type AspectRatio = '16:9' | '9:16';
 
@@ -44,6 +50,19 @@ export interface HeroMedia {
   kind: 'image' | 'video';
   blend?: 'screen' | 'normal';
   alt?: string;
+}
+
+export interface FootageClip {
+  source_file: string;
+  start_sec: number;
+  end_sec: number;
+  display_mode?: FootageDisplayMode;
+  muted?: boolean;
+  source_label?: string;
+  callout_label?: string;
+  crop_focus?: FootageCropFocus;
+  cut_at_pct?: number;
+  license_note?: string;
 }
 
 export interface ContenderSpec {
@@ -142,6 +161,7 @@ export interface EpisodeScene {
   narration: string;
   hero_media?: HeroMedia;
   model_3d?: Model3DType;
+  footage_clip?: FootageClip;
   broll_query?: string;
   backdrop_theme?: BackdropTheme;
   media_kind?: SceneMediaKind;

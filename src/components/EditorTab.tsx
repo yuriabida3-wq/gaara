@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
   SCENE_TYPE_LABELS,
   STYLE_BLUEPRINT_LABELS,
@@ -7,6 +7,9 @@ import {
   type BackdropTheme,
   type Episode,
   type EpisodeScene,
+  type FootageClip,
+  type FootageCropFocus,
+  type FootageDisplayMode,
   type Model3DType,
   type SceneMediaKind,
   type SceneType,
@@ -45,9 +48,115 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
   const [rawMode, setRawMode] = useState(false);
   const [rawJson, setRawJson] = useState(() => JSON.stringify(episode, null, 2));
   const [jsonErr, setJsonErr] = useState<string | null>(null);
+  const [clipQuery, setClipQuery] = useState('');
+  const [clipSearching, setClipSearching] = useState(false);
+  const [clipResults, setClipResults] = useState<
+    Array<{ url: string; thumbnail: string; source: string; author: string; title: string; duration: number; license: string }>
+  >([]);
+  const [clipSearchErr, setClipSearchErr] = useState<string | null>(null);
+
+  const handleClipSearch = async () => {
+    const q = (clipQuery || active?.broll_query || active?.data?.headline || episode.topic || '').trim();
+    if (!q) return;
+    setClipSearching(true);
+    setClipSearchErr(null);
+    try {
+      const resp = await fetch('/api/footage-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data?.error || 'Search failed');
+      setClipResults(Array.isArray(data?.clips) ? data.clips : []);
+    } catch (err) {
+      setClipSearchErr((err as Error).message);
+    } finally {
+      setClipSearching(false);
+    }
+  };
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, episode.scenes.length - 1));
   const active = episode.scenes[safeIdx];
+
+  const [clipUploading, setClipUploading] = useState(false);
+  const [clipUploadStatus, setClipUploadStatus] = useState<string | null>(null);
+  const [workspaceClips, setWorkspaceClips] = useState<
+    Array<{ name: string; previewUrl: string; sizeBytes: number }>
+  >([]);
+
+  useEffect(() => {
+    if (!episode.id) return;
+    fetch(`/api/episodes/${encodeURIComponent(episode.id)}/footage`)
+      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((d) => {
+        if (Array.isArray(d?.files)) setWorkspaceClips(d.files);
+      })
+      .catch(() => {});
+  }, [episode.id]);
+
+  const handleVideoFileUpload = async (file: File | undefined) => {
+    if (!file || !active) return;
+    setClipUploadStatus(null);
+    if (file.size > 58 * 1024 * 1024) {
+      setClipUploadStatus('Error: Clip must be under 58 MB (trim short press clips first).');
+      return;
+    }
+    setClipUploading(true);
+    try {
+      const resp = await fetch(
+        `/api/episodes/${encodeURIComponent(episode.id)}/upload-footage?filename=${encodeURIComponent(file.name)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'video/mp4' },
+          body: file,
+        }
+      );
+      const data = await resp.json();
+      if (!resp.ok || !data?.previewUrl) {
+        throw new Error(data?.error || 'Upload failed');
+      }
+      const nextScene: EpisodeScene = {
+        ...active,
+        footage_clip: {
+          ...(active.footage_clip as FootageClip),
+          source_file: data.previewUrl,
+          source_label:
+            active.footage_clip?.source_label && !/calibration/i.test(active.footage_clip.source_label)
+              ? active.footage_clip.source_label
+              : `${file.name.replace(/\.[^.]+$/, '')} (Press Clip)`,
+          license_note: `Uploaded to ${data.repoPath}`,
+        },
+      };
+      const nextEp: Episode = {
+        ...episode,
+        scenes: episode.scenes.map((sc, i) => (i === safeIdx ? nextScene : sc)),
+      };
+      onChange(nextEp);
+      setWorkspaceClips((prev) => [
+        { name: data.filename, previewUrl: data.previewUrl, sizeBytes: data.sizeBytes },
+        ...prev.filter((x) => x.name !== data.filename),
+      ]);
+      fetch('/api/episodes/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ episode: nextEp }),
+      }).catch(() => {});
+      setClipUploadStatus(`Saved to ${data.repoPath}`);
+    } catch (err) {
+      const blobUrl = URL.createObjectURL(file);
+      updateScene(safeIdx, {
+        footage_clip: {
+          ...(active.footage_clip as FootageClip),
+          source_file: blobUrl,
+          source_label: file.name.replace(/\.[^.]+$/, ''),
+        },
+      });
+      setClipUploadStatus(`Browser preview only (${(err as Error).message})`);
+    } finally {
+      setClipUploading(false);
+    }
+  };
 
   const updateScene = (idx: number, patch: Partial<EpisodeScene>) => {
     const nextScenes = episode.scenes.map((s, i) => (i === idx ? { ...s, ...patch } : s));
@@ -705,6 +814,370 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
                       <option value="video">Video loop</option>
                     </select>
                   </div>
+                </div>
+
+                {/* Real Footage Clip (Transformative / Fair Use Commentary) */}
+                <div className="pt-3 border-t border-white/10 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(active.footage_clip)}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            updateScene(safeIdx, {
+                              footage_clip: {
+                                source_file: '',
+                                start_sec: 0,
+                                end_sec: 3.0,
+                                display_mode: 'spotlight_card',
+                                muted: true,
+                                crop_focus: 'auto_track',
+                                cut_at_pct: 22,
+                                source_label: '',
+                                callout_label: '',
+                                license_note: 'Official press kit',
+                              },
+                            });
+                          } else {
+                            updateScene(safeIdx, { footage_clip: undefined });
+                          }
+                        }}
+                        className="rounded border-white/20"
+                      />
+                      Attach Real Footage Clip (replaces 3D bay with muted, transformative excerpt)
+                    </label>
+                    {active.footage_clip && (() => {
+                      const len = Math.max(
+                        0,
+                        Number(active.footage_clip.end_sec || 0) - Number(active.footage_clip.start_sec || 0)
+                      );
+                      const isSafe = len > 0 && len <= 4.0;
+                      return (
+                        <span
+                          className={`text-[11px] font-mono-num ${
+                            isSafe ? 'text-emerald-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {len.toFixed(1)}s {isSafe ? '· safe slice' : '· trim <= 4.0s'}
+                        </span>
+                      );
+                    })()}
+                  </div>
+
+                  {active.footage_clip && (
+                    <div className="rounded-lg bg-[#050811] border border-white/10 p-3 flex flex-col gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Source video filename or HTTPS URL
+                          </label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={active.footage_clip.source_file}
+                              onChange={(e) =>
+                                updateScene(safeIdx, {
+                                  footage_clip: {
+                                    ...(active.footage_clip as FootageClip),
+                                    source_file: e.target.value,
+                                  },
+                                })
+                              }
+                              placeholder="optimus-demo.mp4 (in assets/sources/) or https://..."
+                              className="flex-1 min-w-0 rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <label
+                              className="px-3 py-1.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-[11px] font-semibold text-emerald-200 cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                              title="Upload MP4/MOV/WebM directly into this episode workspace"
+                            >
+                              {clipUploading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Upload className="w-3.5 h-3.5" />
+                              )}
+                              {clipUploading ? 'Uploading...' : 'Upload MP4'}
+                              <input
+                                type="file"
+                                accept="video/mp4,video/webm,video/quicktime"
+                                className="hidden"
+                                disabled={clipUploading}
+                                onChange={(e) => handleVideoFileUpload(e.target.files?.[0])}
+                              />
+                            </label>
+                          </div>
+                          {clipUploadStatus && (
+                            <p
+                              className={`text-[11px] mt-1 font-mono-num ${
+                                clipUploadStatus.startsWith('Error:') ? 'text-rose-300' : 'text-emerald-300'
+                              }`}
+                            >
+                              {clipUploadStatus}
+                            </p>
+                          )}
+                          {workspaceClips.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              <span className="text-[10px] text-slate-400">Saved in workspace:</span>
+                              {workspaceClips.map((wc) => (
+                                <button
+                                  key={wc.name}
+                                  type="button"
+                                  onClick={() =>
+                                    updateScene(safeIdx, {
+                                      footage_clip: {
+                                        ...(active.footage_clip as FootageClip),
+                                        source_file: wc.previewUrl,
+                                        source_label: `${wc.name.replace(/\.[^.]+$/, '')} (Workspace Clip)`,
+                                      },
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 rounded text-[10px] font-mono-num border ${
+                                    active.footage_clip?.source_file === wc.previewUrl
+                                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                      : 'border-white/12 bg-[#0a101d] text-slate-300 hover:border-white/30'
+                                  }`}
+                                >
+                                  {wc.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {/youtube\.com|youtu\.be/i.test(active.footage_clip.source_file) && (
+                            <p className="text-[11px] text-amber-300 mt-1 leading-snug">
+                              YouTube page links can’t be scraped automatically. Tap Upload MP4 above with the clip from your phone, or pick a free clip below.
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Quick Built-in Free Footage Finder (Pixabay Video / Pexels / NASA / Wikimedia) */}
+                        <div className="sm:col-span-4 rounded-md bg-[#0a101d] border border-white/10 p-2.5 flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={clipQuery}
+                              onChange={(e) => setClipQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleClipSearch();
+                                }
+                              }}
+                              placeholder={
+                                active.broll_query || 'Search free clips (e.g. humanoid robot, rocket launch, server room)'
+                              }
+                              className="flex-1 min-w-[180px] rounded-md bg-[#050811] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleClipSearch}
+                              disabled={clipSearching}
+                              className="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-medium text-white flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                            >
+                              {clipSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                              Find Free Clips
+                            </button>
+                          </div>
+                          {clipSearchErr && <div className="text-[11px] text-rose-300">{clipSearchErr}</div>}
+                          {clipResults.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pt-1">
+                              {clipResults.map((hit, hi) => (
+                                <div
+                                  key={`${hit.url}-${hi}`}
+                                  className="rounded-md bg-[#050811] border border-white/10 p-2 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-medium text-white truncate">{hit.title}</div>
+                                    <div className="text-[10px] font-mono-num text-slate-400 truncate">
+                                      {hit.source} · {Math.round(hit.duration)}s
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateScene(safeIdx, {
+                                        footage_clip: {
+                                          ...(active.footage_clip as FootageClip),
+                                          source_file: hit.url,
+                                          start_sec: 0,
+                                          end_sec: Math.min(3.2, Math.max(1.8, hit.duration || 3.0)),
+                                          source_label: `${hit.source} — ${hit.author}`,
+                                          license_note: hit.license,
+                                        },
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] font-medium text-emerald-200 shrink-0"
+                                  >
+                                    Use Clip
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Start (sec)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.1}
+                            value={active.footage_clip.start_sec}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  start_sec: Math.max(0, parseFloat(e.target.value) || 0),
+                                },
+                              })
+                            }
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs font-mono-num text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">End (sec)</label>
+                          <input
+                            type="number"
+                            min={0.5}
+                            step={0.1}
+                            value={active.footage_clip.end_sec}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  end_sec: Math.max(0.5, parseFloat(e.target.value) || 3),
+                                },
+                              })
+                            }
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs font-mono-num text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Display mode</label>
+                          <select
+                            value={active.footage_clip.display_mode || 'spotlight_card'}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  display_mode: e.target.value as FootageDisplayMode,
+                                },
+                              })
+                            }
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="spotlight_card">Spotlight Card (safest)</option>
+                            <option value="split_compare">Split Compare vs Data</option>
+                            <option value="punch_cutaway">Punch Cutaway (keyword)</option>
+                            <option value="backdrop_scrim">Backdrop Scrim (PD/stock)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">9:16 crop focus</label>
+                          <select
+                            value={active.footage_clip.crop_focus || 'auto_track'}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  crop_focus: e.target.value as FootageCropFocus,
+                                },
+                              })
+                            }
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="auto_track">Auto-track subject</option>
+                            <option value="center">Center</option>
+                            <option value="left">Left</option>
+                            <option value="right">Right</option>
+                            <option value="top">Top</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">License note</label>
+                          <select
+                            value={active.footage_clip.license_note || 'Official press kit'}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  license_note: e.target.value,
+                                },
+                              })
+                            }
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="Official press kit">Official press kit</option>
+                            <option value="Fair use commentary">Fair use commentary</option>
+                            <option value="Own screen recording">Own screen recording</option>
+                            <option value="Public domain / NASA">Public domain / NASA</option>
+                            <option value="Creative Commons (CC-BY)">Creative Commons (CC-BY)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            On-screen source badge
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={active.footage_clip.source_label || ''}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  source_label: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="e.g. Tesla Official Press Kit"
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            Callout label (optional overlay pin)
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={active.footage_clip.callout_label || ''}
+                            onChange={(e) =>
+                              updateScene(safeIdx, {
+                                footage_clip: {
+                                  ...(active.footage_clip as FootageClip),
+                                  callout_label: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="e.g. 22-DoF Hand Actuator"
+                            className="w-full rounded-md bg-[#0a101d] border border-white/12 px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={active.footage_clip.muted !== false}
+                          onChange={(e) =>
+                            updateScene(safeIdx, {
+                              footage_clip: {
+                                ...(active.footage_clip as FootageClip),
+                                muted: e.target.checked,
+                              },
+                            })
+                          }
+                          className="rounded border-white/20"
+                        />
+                        Mute source audio (strongly recommended — strips Content ID audio matches)
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 {/* Shorts flag + Source citations */}

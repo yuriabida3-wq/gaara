@@ -33,6 +33,55 @@ interface CinemaStageProps {
   compact?: boolean;
 }
 
+const SlicedVideo: React.FC<{
+  src: string;
+  startSec: number;
+  endSec: number;
+  muted: boolean;
+  style?: React.CSSProperties;
+}> = ({ src, startSec, endSec, muted, style }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  const safeStart = Math.max(0, startSec);
+  const safeEnd = Math.max(safeStart + 0.5, endSec);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    const seekStart = () => {
+      if (Number.isFinite(v.duration) && v.duration > 0) {
+        const clamped = Math.min(safeStart, Math.max(0, v.duration - 0.5));
+        if (Math.abs(v.currentTime - clamped) > 0.25) {
+          v.currentTime = clamped;
+        }
+      }
+      v.play().catch(() => {});
+    };
+    if (v.readyState >= 1) seekStart();
+    v.addEventListener('loadedmetadata', seekStart);
+    return () => v.removeEventListener('loadedmetadata', seekStart);
+  }, [src, safeStart, safeEnd]);
+
+  return (
+    <video
+      ref={ref}
+      src={src}
+      muted={muted}
+      loop
+      autoPlay
+      playsInline
+      onTimeUpdate={() => {
+        const v = ref.current;
+        if (!v) return;
+        const limit = Number.isFinite(v.duration) && v.duration > 0 ? Math.min(safeEnd, v.duration) : safeEnd;
+        if (v.currentTime >= limit - 0.05 || v.currentTime < safeStart - 0.1) {
+          v.currentTime = safeStart;
+        }
+      }}
+      style={style}
+    />
+  );
+};
+
 export const CinemaStage: React.FC<CinemaStageProps> = ({
   episode,
   aspect,
@@ -202,9 +251,27 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
   const shakeX = localTime < 0.18 ? Math.sin(localTime * 80) * (1 - localTime / 0.18) * 6 : 0;
   const pal = ACCENT_PALETTES[accent];
   const heroUrl = sanitizeUrl(activeSlot?.scene.hero_media?.url);
+  const fc = activeSlot?.scene.footage_clip;
+  const fcRaw = fc?.source_file?.trim() || '';
+  const fcUrl = fcRaw.startsWith('blob:') ? fcRaw : sanitizeUrl(fcRaw);
+  const fcMode = fc?.display_mode || 'spotlight_card';
+  const fcMuted = fc?.muted !== false;
+  const fcStart = Number(fc?.start_sec || 0);
+  const fcEnd = Number(fc?.end_sec || fcStart + 3);
+  const fcDur = Math.max(0.5, fcEnd - fcStart);
+  const fcCutStart = Math.max(
+    0.25,
+    Math.min((activeSlot?.duration || 5) - 1.2, ((activeSlot?.duration || 5) * Math.max(0, Math.min(85, Number(fc?.cut_at_pct ?? 22)))) / 100)
+  );
+  const fcCutEnd = fcCutStart + Math.min(3.8, fcDur);
+  const cutawayVisible =
+    Boolean(fcUrl) && fcMode === 'punch_cutaway' && localTime >= fcCutStart && localTime <= fcCutEnd;
+  const showFootageBay =
+    Boolean(fcUrl) && (fcMode === 'spotlight_card' || fcMode === 'split_compare');
+
   const autoBroll = activeSlot && brollVisible && !heroUrl ? brollMap[activeSlot.scene.id] : undefined;
   const autoBrollUrl = autoBroll ? sanitizeUrl(autoBroll.url) : '';
-  const hasBrollBg = Boolean(heroUrl || autoBrollUrl);
+  const hasBrollBg = Boolean(heroUrl || autoBrollUrl || (fcUrl && fcMode === 'backdrop_scrim'));
   const brollScale = 1 + (localTime / Math.max(activeSlot?.duration || 1, 0.2)) * 0.08;
 
   const handleMatchBroll = async () => {
@@ -231,6 +298,11 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
     setBrollMap({});
     setBrollError(null);
   }, [episode.id, aspect]);
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(0);
+  }, [episode.id]);
 
   const jumpScene = (idx: number) => {
     const target = schedule[Math.max(0, Math.min(schedule.length - 1, idx))];
@@ -440,6 +512,29 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
             />
           )}
 
+          {/* Real footage backdrop_scrim mode (plays muted, sliced loop under dual readability scrim) */}
+          {fcUrl && fcMode === 'backdrop_scrim' && (
+            <SlicedVideo
+              key={`bg-fc-${activeSlot?.scene.id}-${fcUrl}-${fcStart}-${fcEnd}`}
+              src={fcUrl}
+              startSec={fcStart}
+              endSec={fcEnd}
+              muted={fcMuted}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                opacity: 0.46,
+                filter: 'contrast(1.06) saturate(0.92) brightness(0.78)',
+                transform: `scale(${brollScale})`,
+                transformOrigin: 'center center',
+                pointerEvents: 'none',
+              }}
+            />
+          )}
+
           {/* Dual-layer readability scrim when B-roll photo or video is active */}
           {hasBrollBg && (
             <div
@@ -573,7 +668,151 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   isVertical && showSafeZone ? '1px dashed rgba(34,211,238,0.35)' : undefined,
               }}
             >
-              {activeSlot && activeModel3d && activeModelMeta ? (
+              {activeSlot && showFootageBay && fc ? (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    minHeight: 0,
+                    minWidth: 0,
+                    display: isVertical ? 'flex' : 'grid',
+                    flexDirection: isVertical ? 'column' : undefined,
+                    gridTemplateColumns: isVertical ? undefined : '46% minmax(0, 1fr)',
+                    gap: isVertical ? 20 : 40,
+                    padding: isVertical ? '12px 48px 18px' : '20px 64px',
+                    alignItems: 'stretch',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      minHeight: 0,
+                      minWidth: 0,
+                      height: isVertical ? 440 : '100%',
+                      flexShrink: 0,
+                      overflow: 'hidden',
+                      borderRadius: 22,
+                      background:
+                        'linear-gradient(180deg, rgba(10,17,32,0.92) 0%, rgba(4,8,16,0.96) 100%)',
+                      border: `1px solid ${pal.hex}66`,
+                      boxShadow: `inset 0 1px 0 rgba(255,255,255,0.16), 0 24px 54px rgba(0,0,0,0.72), 0 0 36px ${pal.hex}28`,
+                    }}
+                  >
+                    <div
+                      className="font-mono-num"
+                      style={{
+                        height: 44,
+                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0 22px',
+                        borderBottom: '1px solid rgba(255,255,255,0.08)',
+                        background: 'rgba(255,255,255,0.025)',
+                        fontSize: 15,
+                        letterSpacing: '0.1em',
+                        color: '#e2e8f0',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          fontWeight: 700,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: 999,
+                            backgroundColor: pal.hex,
+                            boxShadow: `0 0 12px ${pal.hex}`,
+                            flexShrink: 0,
+                          }}
+                        />
+                        {fc.source_label || activeSources || 'SOURCE EXCERPT'}
+                      </span>
+                      <span style={{ fontSize: 12, color: 'rgba(226,232,240,0.65)', flexShrink: 0 }}>
+                        {fcMode === 'split_compare' ? 'SPLIT COMPARE' : 'SOURCE EXCERPT'}
+                        {fcMuted ? ' · MUTED' : ''}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        position: 'relative',
+                        flex: 1,
+                        minHeight: 0,
+                        overflow: 'hidden',
+                        background: '#02040a',
+                      }}
+                    >
+                      <SlicedVideo
+                        key={`${activeSlot.scene.id}-${fcUrl}-${fcStart}-${fcEnd}`}
+                        src={fcUrl}
+                        startSec={fcStart}
+                        endSec={fcEnd}
+                        muted={fcMuted}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          transform: `scale(${1.02 + (localTime / Math.max(activeSlot.duration, 1)) * 0.06})`,
+                          filter: 'contrast(1.06) saturate(0.95)',
+                        }}
+                      />
+                      {fc.callout_label && (
+                        <div
+                          className="font-mono-num"
+                          style={{
+                            position: 'absolute',
+                            left: 18,
+                            bottom: 18,
+                            maxWidth: '82%',
+                            padding: '8px 16px',
+                            borderRadius: 10,
+                            background: 'rgba(4,7,14,0.88)',
+                            borderLeft: `4px solid ${pal.hex}`,
+                            color: '#f8fafc',
+                            fontSize: 16,
+                            fontWeight: 700,
+                            letterSpacing: '0.04em',
+                            boxShadow: '0 10px 26px rgba(0,0,0,0.65)',
+                          }}
+                        >
+                          {fc.callout_label}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      minWidth: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <SceneRenderer
+                      scene={activeSlot.scene}
+                      localTime={localTime}
+                      duration={activeSlot.duration}
+                      accent={accent}
+                      isVertical={isVertical}
+                      compact3d={true}
+                    />
+                  </div>
+                </div>
+              ) : activeSlot && activeModel3d && activeModelMeta ? (
                 <div
                   style={{
                     width: '100%',
@@ -595,7 +834,7 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                       flexDirection: 'column',
                       minHeight: 0,
                       minWidth: 0,
-                      height: isVertical ? 468 : '100%',
+                      height: isVertical ? 440 : '100%',
                       flexShrink: 0,
                       overflow: 'hidden',
                       borderRadius: 22,
@@ -776,6 +1015,70 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                   </div>
                 )
               )}
+
+              {cutawayVisible && fc && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: '16px 48px',
+                    zIndex: 8,
+                    borderRadius: 22,
+                    overflow: 'hidden',
+                    border: `2px solid ${pal.hex}99`,
+                    boxShadow: `0 28px 70px rgba(0,0,0,0.85), 0 0 42px ${pal.hex}40`,
+                    background: '#02040a',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <SlicedVideo
+                    key={`cut-${activeSlot?.scene.id}-${fcUrl}-${fcStart}-${fcEnd}`}
+                    src={fcUrl}
+                    startSec={fcStart}
+                    endSec={fcEnd}
+                    muted={fcMuted}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                  <div
+                    className="font-mono-num"
+                    style={{
+                      position: 'absolute',
+                      top: 14,
+                      left: 18,
+                      right: 18,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '6px 14px',
+                      borderRadius: 8,
+                      background: 'rgba(4,7,14,0.82)',
+                      fontSize: 14,
+                      letterSpacing: '0.08em',
+                      color: '#e2e8f0',
+                    }}
+                  >
+                    <span>{fc.source_label || activeSources || 'SOURCE EXCERPT'}</span>
+                    <span>CUTAWAY{fcMuted ? ' · MUTED' : ''}</span>
+                  </div>
+                  {fc.callout_label && (
+                    <div
+                      className="font-mono-num"
+                      style={{
+                        position: 'absolute',
+                        left: 18,
+                        bottom: 18,
+                        padding: '8px 16px',
+                        borderRadius: 10,
+                        background: 'rgba(4,7,14,0.88)',
+                        borderLeft: `4px solid ${pal.hex}`,
+                        color: '#f8fafc',
+                        fontSize: 16,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {fc.callout_label}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Dedicated Chunked Broadcast Captions Row (4 words 9:16 / 7 words 16:9) */}
@@ -849,27 +1152,6 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
                 ? 'SHORTS UI SAFE ZONE — ZERO OVERLAP LOCKED'
                 : null}
             </div>
-          </div>
-
-          {/* Animated bottom progress bar */}
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 6,
-              background: 'rgba(255,255,255,0.1)',
-            }}
-          >
-            <div
-              style={{
-                height: '100%',
-                width: `${(currentTime / totalDuration) * 100}%`,
-                background: `linear-gradient(90deg, ${pal.secondary}, ${pal.hex})`,
-                boxShadow: `0 0 16px ${pal.hex}`,
-              }}
-            />
           </div>
         </div>
       </div>

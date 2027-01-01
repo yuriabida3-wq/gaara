@@ -4,6 +4,7 @@ import { SAMPLE_EPISODE } from './data/sampleEpisode.ts';
 import { HELIUM_VS_OPUS_EPISODE } from './data/heliumVsOpusEpisode.ts';
 import { STARSHIP_EPISODE } from './data/starshipEpisode.ts';
 import { CLAUDE_FABLE_EPISODE } from './data/claudeFableEpisode.ts';
+import { OPTIMUS_EPISODE } from './data/optimusEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, Episode } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -12,6 +13,18 @@ import { EditorTab } from './components/EditorTab.tsx';
 import { ExportTab } from './components/ExportTab.tsx';
 
 type TabKey = 'studio' | 'preview' | 'editor' | 'export';
+
+const VALID_TABS: TabKey[] = ['studio', 'preview', 'editor', 'export'];
+
+function readInitialTab(): TabKey {
+  try {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t && VALID_TABS.includes(t as TabKey)) return t as TabKey;
+  } catch {
+    // Ignore URL parsing errors
+  }
+  return 'studio';
+}
 
 const STORAGE_KEY = 'techpulse_studio_episode_v3';
 
@@ -27,11 +40,21 @@ function loadInitialEpisode(): Episode {
   } catch {
     // Ignore storage errors
   }
-  return CLAUDE_FABLE_EPISODE;
+  return OPTIMUS_EPISODE;
 }
 
 export default function App() {
-  const [tab, setTab] = useState<TabKey>('studio');
+  const [tab, setTabState] = useState<TabKey>(readInitialTab);
+  const setTab = (next: TabKey) => {
+    setTabState(next);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', next);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history errors
+    }
+  };
   const [episode, setEpisode] = useState<Episode>(loadInitialEpisode);
   const [aspect, setAspect] = useState<AspectRatio>(() =>
     loadInitialEpisode().format === 'short' ? '9:16' : '16:9'
@@ -164,6 +187,10 @@ export default function App() {
             }}
             onLoadFable={() => {
               setEpisode(CLAUDE_FABLE_EPISODE);
+              setAspect('16:9');
+            }}
+            onLoadOptimus={() => {
+              setEpisode(OPTIMUS_EPISODE);
               setAspect('16:9');
             }}
             onOpenPreview={() => setTab('preview')}

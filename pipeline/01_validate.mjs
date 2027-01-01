@@ -22,6 +22,9 @@ const ALLOWED_TYPES = new Set([
 const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
 const ALLOWED_BLUEPRINTS = new Set(['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem']);
 const ALLOWED_VOICE_MODES = new Set(['human_only', 'hybrid_intro_outro', 'synthetic_disclosed']);
+const ALLOWED_FOOTAGE_MODES = new Set(['spotlight_card', 'split_compare', 'punch_cutaway', 'backdrop_scrim']);
+const ALLOWED_CROP_FOCUS = new Set(['auto_track', 'center', 'left', 'right', 'top']);
+const OWNED_LICENSE_RE = /\b(own|public domain|nasa|creative commons|cc-by|cc0|pixabay|pexels|wikimedia)\b/i;
 const ALLOWED_MODELS_3D = new Set([
   'none',
   'starship_full',
@@ -103,6 +106,7 @@ let prevType = '';
 let hasCaveat = false;
 let shortCount = 0;
 let totalDuration = 0;
+const sourceClipTotals = {};
 
 if (!Array.isArray(episode.scenes) || episode.scenes.length < 3) {
   errors.push('scenes[] must have at least 3 scenes.');
@@ -170,7 +174,49 @@ if (!Array.isArray(episode.scenes) || episode.scenes.length < 3) {
     if (sc.type === 'chapter_bumper' && sc.model_3d && sc.model_3d !== 'none') {
       warnings.push(`Scene "${sc.id}" is a chapter_bumper with model_3d "${sc.model_3d}" (usually keep bumpers clean).`);
     }
+    if (sc.footage_clip) {
+      const fc = sc.footage_clip;
+      const start = Number(fc.start_sec);
+      const end = Number(fc.end_sec);
+      if (!fc.source_file || !String(fc.source_file).trim()) {
+        errors.push(`Scene "${sc.id}" footage_clip missing source_file.`);
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+        errors.push(`Scene "${sc.id}" footage_clip has invalid range (${fc.start_sec}s -> ${fc.end_sec}s).`);
+      } else {
+        const clipLen = end - start;
+        const isOwnedOrPd = OWNED_LICENSE_RE.test(String(fc.license_note || ''));
+        if (clipLen > 4.0 && !isOwnedOrPd) {
+          warnings.push(`Scene "${sc.id}" external footage_clip is ${clipLen.toFixed(1)}s (>4.0s). Trim shorter or verify license.`);
+        }
+        if (!isOwnedOrPd && fc.source_file) {
+          const key = String(fc.source_file).trim();
+          sourceClipTotals[key] = (sourceClipTotals[key] || 0) + clipLen;
+        }
+      }
+      if (fc.display_mode && !ALLOWED_FOOTAGE_MODES.has(fc.display_mode)) {
+        errors.push(`Scene "${sc.id}" uses unknown footage display_mode "${fc.display_mode}".`);
+      }
+      if (fc.crop_focus && !ALLOWED_CROP_FOCUS.has(fc.crop_focus)) {
+        errors.push(`Scene "${sc.id}" uses unknown footage crop_focus "${fc.crop_focus}".`);
+      }
+      if (fc.muted === false) {
+        warnings.push(`Scene "${sc.id}" footage_clip has muted=false (source audio is the #1 Content ID trigger).`);
+      }
+      if (!fc.source_label || !String(fc.source_label).trim()) {
+        warnings.push(`Scene "${sc.id}" footage_clip missing source_label attribution.`);
+      }
+    }
   });
+}
+
+if (totalDuration > 0) {
+  for (const [src, secs] of Object.entries(sourceClipTotals)) {
+    const share = (secs / totalDuration) * 100;
+    if (share > 35) {
+      warnings.push(`External source "${src}" covers ${share.toFixed(0)}% of runtime (>35% cap). Mix more graphics/analysis to stay transformative.`);
+    }
+  }
 }
 
 if (!hasCaveat) {

@@ -21,6 +21,9 @@ export const ALLOWED_SCENE_TYPES = new Set([
 export const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
 export const ALLOWED_BLUEPRINTS = new Set(['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem']);
 export const ALLOWED_VOICE_MODES = new Set(['human_only', 'hybrid_intro_outro', 'synthetic_disclosed']);
+export const ALLOWED_FOOTAGE_MODES = new Set(['spotlight_card', 'split_compare', 'punch_cutaway', 'backdrop_scrim']);
+export const ALLOWED_CROP_FOCUS = new Set(['auto_track', 'center', 'left', 'right', 'top']);
+const OWNED_LICENSE_RE = /\b(own|public domain|nasa|creative commons|cc-by|cc0|pixabay|pexels|wikimedia)\b/i;
 export const ALLOWED_MODELS_3D = new Set([
   'none',
   'starship_full',
@@ -139,6 +142,7 @@ export function validateEpisode(episode: Episode): ValidationReport {
   let maxConsecutive = 0;
   let currentStreak = 0;
   let prevType = '';
+  const sourceClipTotals: Record<string, number> = {};
 
   scenes.forEach((scene, idx) => {
     totalDuration += Number(scene.duration_sec) || 0;
@@ -280,7 +284,89 @@ export function validateEpisode(episode: Episode): ValidationReport {
         message: `Scene "${scene.id}" is a chapter_bumper with a 3D model attached (usually keep bumpers clean).`,
       });
     }
+
+    if (scene.footage_clip) {
+      const fc = scene.footage_clip;
+      const start = Number(fc.start_sec);
+      const end = Number(fc.end_sec);
+      if (!fc.source_file?.trim()) {
+        errors.push({
+          level: 'error',
+          code: 'FOOTAGE_NO_FILE',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" footage_clip is missing source_file.`,
+        });
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+        errors.push({
+          level: 'error',
+          code: 'FOOTAGE_BAD_RANGE',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" footage_clip end_sec must be greater than start_sec (>= 0).`,
+        });
+      } else {
+        const clipLen = end - start;
+        const isOwnedOrPd = OWNED_LICENSE_RE.test(fc.license_note || '');
+        if (clipLen > 4.0 && !isOwnedOrPd) {
+          warnings.push({
+            level: 'warning',
+            code: 'FOOTAGE_TOO_LONG',
+            scene_id: scene.id,
+            message: `Scene "${scene.id}" external clip is ${clipLen.toFixed(1)}s (>4.0s). Trim to ~1.8–3.8s or note ownership/public domain.`,
+          });
+        }
+        if (!isOwnedOrPd && fc.source_file) {
+          const k = fc.source_file.trim();
+          sourceClipTotals[k] = (sourceClipTotals[k] || 0) + clipLen;
+        }
+      }
+      if (fc.display_mode && !ALLOWED_FOOTAGE_MODES.has(fc.display_mode)) {
+        errors.push({
+          level: 'error',
+          code: 'FOOTAGE_BAD_MODE',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" uses unknown footage display_mode "${fc.display_mode}".`,
+        });
+      }
+      if (fc.crop_focus && !ALLOWED_CROP_FOCUS.has(fc.crop_focus)) {
+        errors.push({
+          level: 'error',
+          code: 'FOOTAGE_BAD_CROP',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" uses unknown footage crop_focus "${fc.crop_focus}".`,
+        });
+      }
+      if (fc.muted === false) {
+        warnings.push({
+          level: 'warning',
+          code: 'FOOTAGE_UNMUTED',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" footage_clip is unmuted — source audio is the #1 Content ID trigger.`,
+        });
+      }
+      if (!fc.source_label?.trim()) {
+        warnings.push({
+          level: 'warning',
+          code: 'FOOTAGE_NO_ATTR',
+          scene_id: scene.id,
+          message: `Scene "${scene.id}" footage_clip lacks a source_label attribution badge.`,
+        });
+      }
+    }
   });
+
+  if (totalDuration > 0) {
+    for (const [src, secs] of Object.entries(sourceClipTotals)) {
+      const share = (secs / totalDuration) * 100;
+      if (share > 35) {
+        warnings.push({
+          level: 'warning',
+          code: 'FOOTAGE_SHARE_CAP',
+          message: `External footage "${src}" spans ${share.toFixed(0)}% of episode (>35%). Add more commentary graphics to stay transformative.`,
+        });
+      }
+    }
+  }
 
   const hookDuration = scenes[0]?.duration_sec || 0;
   if (scenes[0] && scenes[0].type !== 'hook_slam') {

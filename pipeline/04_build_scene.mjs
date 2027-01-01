@@ -735,8 +735,52 @@ function main() {
     }
   }
 
+  // Optional transformative real-footage clip from pipeline/02b_ingest_broll.py or direct URL
+  let footageSrc = '';
+  let footageMode = scene.footage_clip?.display_mode || 'spotlight_card';
+  let footageLabel = scene.footage_clip?.source_label || '';
+  let footageCallout = scene.footage_clip?.callout_label || '';
+  let footageMuted = scene.footage_clip?.muted !== false;
+  let footageCutPct = Number(scene.footage_clip?.cut_at_pct ?? 22);
+  let footageClipDur = 0;
+
+  if (args.footage) {
+    const footageDir = path.resolve(args.footage);
+    const fManifestPath = path.join(footageDir, 'manifest.json');
+    if (fs.existsSync(fManifestPath)) {
+      try {
+        const fManifest = JSON.parse(fs.readFileSync(fManifestPath, 'utf-8'));
+        const fEntry = fManifest?.scenes?.[scene.id];
+        if (fEntry?.local_file) {
+          const srcPath = path.join(footageDir, fEntry.local_file);
+          if (fs.existsSync(srcPath)) {
+            fs.copyFileSync(srcPath, path.join(outDir, fEntry.local_file));
+            footageSrc = `./${fEntry.local_file}`;
+            footageMode = fEntry.display_mode || footageMode;
+            footageLabel = fEntry.source_label || footageLabel;
+            footageCallout = fEntry.callout_label || footageCallout;
+            footageMuted = fEntry.muted !== false;
+            footageCutPct = Number(fEntry.cut_at_pct ?? footageCutPct);
+            footageClipDur = Number(fEntry.duration || 0);
+          }
+        }
+      } catch {
+        // Ignore malformed footage manifest gracefully
+      }
+    }
+  }
+  if (!footageSrc && scene.footage_clip?.source_file && safeUrl(scene.footage_clip.source_file)) {
+    const rawDirect = safeUrl(scene.footage_clip.source_file);
+    const fStart = Math.max(0, Number(scene.footage_clip.start_sec || 0));
+    const fEnd = Math.max(fStart + 0.5, Number(scene.footage_clip.end_sec || fStart + 3));
+    footageSrc = rawDirect.includes('#') ? rawDirect : `${rawDirect}#t=${fStart.toFixed(2)},${fEnd.toFixed(2)}`;
+    footageClipDur = Math.max(0.8, fEnd - fStart);
+  }
+
   let heroMediaHtml = '';
-  if (scene.hero_media?.url && safeUrl(scene.hero_media.url)) {
+  if (footageSrc && footageMode === 'backdrop_scrim') {
+    heroMediaHtml = `<video class="tp-auto-broll" src="${esc(footageSrc)}" ${footageMuted ? 'muted' : ''} loop autoplay playsinline style="opacity:0.46;"></video><div class="tp-broll-scrim"></div>`;
+  } else if (scene.hero_media?.url && safeUrl(scene.hero_media.url)) {
     const mediaTag =
       scene.hero_media.kind === 'video'
         ? `<video class="tp-hero-media ${scene.hero_media.blend === 'screen' ? 'blend-screen' : ''}" src="${safeUrl(
@@ -747,7 +791,7 @@ function main() {
           )}" alt="${esc(scene.hero_media.alt || scene.data?.headline)}" />`;
     heroMediaHtml = `${mediaTag}<div class="tp-broll-scrim"></div>`;
   } else if (autoBgFile) {
-    const bgOpacity = model3dType ? '0.28' : '0.46';
+    const bgOpacity = model3dType || (footageSrc && footageMode !== 'punch_cutaway') ? '0.28' : '0.46';
     const mediaTag = autoBgIsVideo
       ? `<video class="tp-auto-broll" src="./${esc(autoBgFile)}" muted loop autoplay playsinline style="opacity:${bgOpacity};"></video>`
       : `<img class="tp-auto-broll" src="./${esc(autoBgFile)}" alt="" style="opacity:${bgOpacity};" />`;
@@ -813,6 +857,40 @@ function main() {
 
       <div class="tp-stage-slot">
         ${(() => {
+          const useFootageBay = footageSrc && (footageMode === 'spotlight_card' || footageMode === 'split_compare');
+          if (useFootageBay) {
+            const bayTag = footageMode === 'split_compare' ? 'SPLIT COMPARE' : 'SOURCE EXCERPT';
+            const attrText = footageLabel || sourceLabel || 'VERIFIED FOOTAGE';
+            return `
+              <div class="tp-3d-split ${isVertical ? 'tp-3d-split-v' : 'tp-3d-split-h'}">
+                <div class="tp-footage-bay">
+                  <div class="tp-3d-bay-head">
+                    <span class="tp-3d-bay-title"><span class="tp-3d-bay-dot"></span>${esc(attrText)}</span>
+                    <span class="tp-3d-bay-tag">${bayTag}${footageMuted ? ' · MUTED' : ''}</span>
+                  </div>
+                  <div class="tp-footage-video-wrap">
+                    <video class="tp-footage-video anim-footage-drift" src="${esc(footageSrc)}" ${footageMuted ? 'muted' : ''} loop autoplay playsinline></video>
+                    ${footageCallout ? `<div class="tp-footage-callout anim-in">${esc(footageCallout)}</div>` : ''}
+                  </div>
+                </div>
+                <div class="tp-3d-content">
+                  <div class="tp-camera" id="camera">
+                    ${renderSceneInner(scene, accent, isVertical, true)}
+                  </div>
+                </div>
+              </div>`;
+          }
+          const cutawayHtml =
+            footageSrc && footageMode === 'punch_cutaway'
+              ? `<div class="tp-cutaway-overlay" id="cutawayOverlay">
+                  <video class="tp-footage-video" src="${esc(footageSrc)}" ${footageMuted ? 'muted' : ''} loop autoplay playsinline></video>
+                  <div class="tp-footage-head-float">
+                    <span>${esc(footageLabel || sourceLabel || 'SOURCE EXCERPT')}</span>
+                    <span>CUTAWAY${footageMuted ? ' · MUTED' : ''}</span>
+                  </div>
+                  ${footageCallout ? `<div class="tp-footage-callout">${esc(footageCallout)}</div>` : ''}
+                </div>`
+              : '';
           const meta = model3dType ? MODEL_3D_META[model3dType] : null;
           if (model3dType && meta) {
             const cw = isVertical ? 984 : 816;
@@ -842,12 +920,12 @@ function main() {
                     ${renderSceneInner(scene, accent, isVertical, true)}
                   </div>
                 </div>
-              </div>`;
+              </div>${cutawayHtml}`;
           }
           return `
             <div class="tp-camera" id="camera" style="position:relative;z-index:2;">
               ${renderSceneInner(scene, accent, isVertical, false)}
-            </div>`;
+            </div>${cutawayHtml}`;
         })()}
       </div>
 
@@ -856,10 +934,6 @@ function main() {
       </div>
 
       <div></div>
-    </div>
-
-    <div class="tp-progress-track">
-      <div class="tp-progress-fill" id="progressFill"></div>
     </div>
   </div>
 
@@ -875,7 +949,6 @@ function main() {
       const modelCanvas = document.getElementById('model3d');
       const stage = window.TechPulseStage3D.create(canvas, { seed: ${20261231 + sceneIdx * 97} });
       const captionBar = document.getElementById('captionBar');
-      const progressFill = document.getElementById('progressFill');
       let lastChunkIdx = -1;
 
       function escText(s) {
@@ -924,9 +997,6 @@ function main() {
         if (modelCanvas && model3dType && window.TechPulseModels3D) {
           window.TechPulseModels3D.render(modelCanvas, model3dType, clamped, duration, accentHex);
         }
-        if (progressFill) {
-          progressFill.style.width = ((clamped / duration) * 100).toFixed(2) + '%';
-        }
         renderCaptions(clamped);
       }
 
@@ -940,6 +1010,16 @@ function main() {
       tl.fromTo('#camera', { scale: 1.0 }, { scale: 1.032, duration: duration, ease: 'none' }, 0);
       if (document.querySelector('.tp-auto-broll')) {
         tl.fromTo('.tp-auto-broll', { scale: 1.0 }, { scale: 1.1, duration: duration, ease: 'none' }, 0);
+      }
+      if (document.querySelector('.anim-footage-drift')) {
+        tl.fromTo('.anim-footage-drift', { scale: 1.02 }, { scale: 1.09, duration: duration, ease: 'none' }, 0);
+      }
+      if (document.getElementById('cutawayOverlay')) {
+        const cutStart = Math.max(0.25, Math.min(duration - 1.2, (duration * ${Math.max(0, Math.min(85, footageCutPct))}) / 100));
+        const cutLen = Math.min(${(footageClipDur > 0 ? Math.min(3.8, footageClipDur) : 2.6).toFixed(2)}, Math.max(1.2, duration - cutStart - 0.35));
+        const cutEnd = cutStart + cutLen;
+        tl.fromTo('#cutawayOverlay', { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1.0, duration: 0.24, ease: 'power3.out' }, cutStart);
+        tl.to('#cutawayOverlay', { opacity: 0, scale: 1.03, duration: 0.22, ease: 'power2.in' }, cutEnd);
       }
       tl.fromTo('.tp-flash', { opacity: 0.38 }, { opacity: 0, duration: 0.32, ease: 'expo.out' }, 0);
       tl.fromTo('.tp-chroma-left', { opacity: 0.65 }, { opacity: 0, duration: 0.26, ease: 'power3.out' }, 0);
