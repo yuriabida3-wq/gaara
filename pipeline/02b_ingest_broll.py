@@ -450,9 +450,11 @@ def main() -> None:
     parser.add_argument("episode", help="Path to episode.json")
     parser.add_argument("--out", default="out/footage", help="Output directory for sliced clips + manifest.json")
     parser.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"])
-    parser.add_argument("--mode", default="auto", choices=["auto", "manual_only", "off"])
+    parser.add_argument("--mode", default="auto", choices=["auto", "manual_only", "off", "false"])
     parser.add_argument("--cache", default=".cache/footage", help="Cache directory for shots/EDL/clips")
     args = parser.parse_args()
+    if args.mode == "false":
+        args.mode = "off"
 
     out_dir = Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
