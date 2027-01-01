@@ -8,10 +8,9 @@ const SCENE_STYLE_MAP: Record<string, string> = {
 };
 
 /**
- * Pure upgraded ExplainerStage edition of the flagship 10-scene episode (64.0s).
- * Zero legacy blue cards, zero HyperFrames fallback — every scene animates
- * natively inside vendor/explainer-video (Three.js 3D, GLSL cutaways, and
- * data-driven editorial-stage-pro motion).
+ * Pure upgraded ExplainerStage edition of the 10-scene Optimus episode.
+ * Zero legacy blue cards, zero flat-card templates — every scene animates
+ * natively inside vendor/explainer-video (Three.js 3D & cinematic-explainer-film).
  */
 export const OPTIMUS_HYBRID_STRESS_EPISODE: Episode = {
   ...OPTIMUS_EPISODE,
@@ -25,7 +24,7 @@ export const OPTIMUS_HYBRID_STRESS_EPISODE: Episode = {
   scenes: OPTIMUS_EPISODE.scenes.map((scene) => {
     const cleanScene = { ...scene };
     delete cleanScene.footage_clip;
-    const styleId = SCENE_STYLE_MAP[scene.id] || 'editorial-stage-pro';
+    const styleId = SCENE_STYLE_MAP[scene.id] || 'cinematic-explainer-film';
     return {
       ...cleanScene,
       engine: 'explainer_stage',

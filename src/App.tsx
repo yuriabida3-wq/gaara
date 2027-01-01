@@ -6,6 +6,7 @@ import { STARSHIP_EPISODE } from './data/starshipEpisode.ts';
 import { CLAUDE_FABLE_EPISODE } from './data/claudeFableEpisode.ts';
 import { OPTIMUS_EPISODE } from './data/optimusEpisode.ts';
 import { OPTIMUS_HYBRID_STRESS_EPISODE } from './data/hybridStressEpisode.ts';
+import { OPEN_SOURCE_40S_EPISODE } from './data/openSource40sEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, BgmStyle, Episode, StyleCatalogEntry } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -29,7 +30,7 @@ function readInitialTab(): TabKey {
   return 'studio';
 }
 
-const STORAGE_KEY = 'techpulse_studio_episode_v5';
+const STORAGE_KEY = 'techpulse_studio_episode_v6';
 
 function loadInitialEpisode(): Episode {
   try {
@@ -43,7 +44,7 @@ function loadInitialEpisode(): Episode {
   } catch {
     // Ignore storage errors
   }
-  return OPTIMUS_HYBRID_STRESS_EPISODE;
+  return OPEN_SOURCE_40S_EPISODE;
 }
 
 const VALID_BGMS = new Set<BgmStyle>([
@@ -229,9 +230,9 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#04060b] text-[#e8eef7]" data-accent={accent}>
+    <div className="min-h-screen bg-[#09090b] text-stone-100" data-accent={accent}>
       {/* Strict 3-zone single-row top navigation bar */}
-      <header className="sticky top-0 z-40 bg-[#04060b]/90 backdrop-blur-md border-b border-white/10">
+      <header className="sticky top-0 z-40 bg-[#09090b]/92 backdrop-blur-md border-b border-white/10">
         <div className="max-w-[1440px] mx-auto px-4 md:px-6 h-14 flex items-center justify-between gap-4 md:gap-8">
           <button
             onClick={() => setTab('studio')}
@@ -316,6 +317,10 @@ export default function App() {
             }}
             onLoadOptimus={() => {
               setEpisode(OPTIMUS_EPISODE);
+              setAspect('16:9');
+            }}
+            onLoadOpenSource40s={() => {
+              setEpisode(OPEN_SOURCE_40S_EPISODE);
               setAspect('16:9');
             }}
             onLoadHybridStress={() => {

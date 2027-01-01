@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cinematic Explainer Film · Upgraded Three.js Engine</title>
+  <script type="importmap">
+    { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+<script type="module">
+  import * as THREE from "three";
+  import { ExplainerStage } from "/core/runtime/stage.js";
+  import { clamp, lerp, Easing, createRng, TAU } from "/core/runtime/motion.js";
+
+  const easeInQuad = (t) => { const x = clamp(t); return x * x; };
+  const easeOutBounce = (t) => {
+    const x = clamp(t);
+    const n1 = 7.5625, d1 = 2.75;
+    if (x < 1 / d1) return n1 * x * x;
+    if (x < 2 / d1) { const u = x - 1.5 / d1; return n1 * u * u + 0.75; }
+    if (x < 2.5 / d1) { const u = x - 2.25 / d1; return n1 * u * u + 0.9375; }
+    const u = x - 2.625 / d1; return n1 * u * u + 0.984375;
+  };
+
+  const params = new URLSearchParams(window.location.search);
+  function readScene() {
+    const raw = params.get("scene");
+    if (raw) {
+      try {
+        const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+        const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+        const bin = atob(b64 + pad);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      } catch {
+        try { return JSON.parse(decodeURIComponent(raw)); } catch { /* ignore */ }
+      }
+    }
+    return window.__EXPLAINER_SCENE__ || {
+      id: "preview",
+      visual_metaphor: "neural_cube",
+      eyebrow: "OPEN-WEIGHT BREAKTHROUGH",
+      headline: "FREE. MATCHED.",
+      subline: "DeepSeek R1 vs frontier models",
+      anchor_word: "free",
+      visual_cue: "FREE",
+      duration: 6,
+      accentHex: "#F59E0B",
+      narration: "A tiny Chinese lab dropped a model that matched America's best. For free.",
+    };
+  }
+
+  const sp = readScene();
+  const dur = Math.max(2.0, Number(sp.duration) || 6);
+  const accentHex = sp.accentHex || "#F59E0B";
+  const secondaryHex = sp.secondaryHex || "#FB7185";
+  const metaphor = sp.visual_metaphor || inferMetaphor(sp);
+
+  function inferMetaphor(s) {
+    const key = `${s.id || ""} ${s.type || ""} ${s.headline || ""} ${s.visual_cue || ""}`.toLowerCase();
+    if (/wipeout|crash|500b|drop|domino|lost/.test(key)) return "domino_crash";
+    if (/api|file|vs|battle|closed|open/.test(key)) return "vault_vs_file";
+    if (/gap|collapse|chart|race|1\.7|percent|8%/.test(key)) return "gap_collapse";
+    if (/catch|weight|source|layer|audit|hidden/.test(key)) return "exploded_layers";
+    if (/infra|linux|network|chip|node|hardware/.test(key)) return "infra_network";
+    if (/ecosystem|globe|world|closing|verdict|orbit/.test(key)) return "orbital_ecosystem";
+    return "neural_cube";
+  }
+
+  const st = new ExplainerStage({
+    id: "cinematic-explainer-film",
+    title: sp.headline || "Cinematic Explainer",
+    duration: dur,
+    fps: 30,
+    bg: "#09090B",
+    narration: sp.narration || "",
+  });
+  // This engine handles its own clean floating anchor callout (no top-left card scrim!)
+  if (st.scenePayload) {
+    st.scenePayload.showHeadline = false;
+  }
+
+  const anchorT = clamp(st.getAnchorTime(sp.anchor_word, dur * 0.56), 0.7, dur - 0.8);
+
+  // Three.js PBR Stage (warm tungsten studio lighting, ZERO blue theme!)
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+  renderer.setSize(st.W, st.H, false);
+  renderer.setPixelRatio(1);
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  st.glContainer.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#0C0B0A");
+  scene.fog = new THREE.FogExp2(0x0c0b0a, 0.036);
+
+  const camera = new THREE.PerspectiveCamera(st.isPortrait ? 48 : 40, st.W / st.H, 0.1, 160);
+  camera.position.set(0, 3.2, st.isPortrait ? 20.5 : 13.0);
+  const camDist = st.isPortrait ? 1.72 : 1.12;
+
+  st.onResize((w, h) => {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = h > w ? 48 : 40;
+    camera.updateProjectionMatrix();
+  });
+
+  // Warm cinema studio lighting
+  const hemi = new THREE.HemisphereLight(0xfff4e0, 0x1c1917, 0.75);
+  scene.add(hemi);
+  const keyLight = new THREE.DirectionalLight(0xffeed6, 2.2);
+  keyLight.position.set(7, 11, 8);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  scene.add(keyLight);
+  const rimLight = new THREE.DirectionalLight(new THREE.Color(accentHex), 1.6);
+  rimLight.position.set(-8, 5, -7);
+  scene.add(rimLight);
+  const warmFill = new THREE.PointLight(new THREE.Color(secondaryHex), 1.1, 24);
+  warmFill.position.set(0, -1.5, 5);
+  scene.add(warmFill);
+
+  // Subtle matte studio floor grid
+  const floorGeo = new THREE.PlaneGeometry(56, 56);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x141210, roughness: 0.88, metalness: 0.12 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -2.2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const gridHelper = new THREE.GridHelper(44, 44, 0x3b352f, 0x1e1b18);
+  gridHelper.position.y = -2.18;
+  scene.add(gridHelper);
+
+  // Ambient floating warm particles (shared depth across all 7 metaphors)
+  const rng = createRng(1337 + metaphor.length * 91);
+  const pN = 280;
+  const pArr = new Float32Array(pN * 3);
+  for (let i = 0; i < pN; i++) {
+    pArr[i * 3] = (rng() - 0.5) * 28;
+    pArr[i * 3 + 1] = -1.5 + rng() * 11;
+    pArr[i * 3 + 2] = (rng() - 0.5) * 22;
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pArr, 3));
+  const dust = new THREE.Points(
+    pGeo,
+    new THREE.PointsMaterial({ color: new THREE.Color(accentHex), size: 0.085, transparent: true, opacity: 0.6 })
+  );
+  scene.add(dust);
+
+  const accentColor = new THREE.Color(accentHex);
+  const roseColor = new THREE.Color(secondaryHex);
+  const ivoryColor = new THREE.Color(0xf5f0e6);
+  const charcoalColor = new THREE.Color(0x262320);
+
+  // Build scene-specific 3D world
+  const world = new THREE.Group();
+  scene.add(world);
+  let updateWorld = () => {};
+
+  if (metaphor === "neural_cube") {
+    // Towering closed monolith vs agile glowing open-weight tensor cube that bursts open on "free"
+    const monoMat = new THREE.MeshStandardMaterial({ color: 0x3a342f, roughness: 0.34, metalness: 0.65 });
+    const monolith = new THREE.Mesh(new THREE.BoxGeometry(2.1, 5.4, 2.1), monoMat);
+    monolith.position.set(2.8, 0.5, -0.6);
+    monolith.castShadow = true;
+    world.add(monolith);
+    const monoEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(2.12, 5.42, 2.12)),
+      new THREE.LineBasicMaterial({ color: roseColor, transparent: true, opacity: 0.45 })
+    );
+    monolith.add(monoEdges);
+
+    const monoCrown = new THREE.Mesh(
+      new THREE.BoxGeometry(2.26, 0.14, 2.26),
+      new THREE.MeshBasicMaterial({ color: roseColor })
+    );
+    monoCrown.position.set(2.8, 3.25, -0.6);
+    world.add(monoCrown);
+
+    // 3x3x3 glowing neural tensor slices (flies apart on anchor word!)
+    const cubeGroup = new THREE.Group();
+    cubeGroup.position.set(-2.3, 0.6, 0.4);
+    world.add(cubeGroup);
+    const cells = [];
+    for (let x = -1; x <= 1; x++) {
+      for (let y = -1; y <= 1; y++) {
+        for (let z = -1; z <= 1; z++) {
+          const isCore = x === 0 && y === 0 && z === 0;
+          const m = new THREE.Mesh(
+            new THREE.BoxGeometry(0.68, 0.68, 0.68),
+            new THREE.MeshStandardMaterial({
+              color: isCore ? 0xffffff : accentColor,
+              emissive: isCore ? accentColor : new THREE.Color(accentHex).multiplyScalar(0.35),
+              emissiveIntensity: isCore ? 1.8 : 0.75,
+              roughness: 0.25,
+              metalness: 0.6,
+            })
+          );
+          m.userData.base = new THREE.Vector3(x * 0.86, y * 0.86, z * 0.86);
+          m.position.copy(m.userData.base);
+          m.castShadow = true;
+          cubeGroup.add(m);
+          cells.push(m);
+        }
+      }
+    }
+    const shockRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.5, 0.06, 16, 80),
+      new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0 })
+    );
+    shockRing.rotation.x = Math.PI / 2;
+    shockRing.position.set(-2.3, 0.6, 0.4);
+    world.add(shockRing);
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(Math.sin(p * 1.4 - 0.5) * 2.2, 2.5 - p * 0.4, lerp(13.6, 10.6, Easing.easeOutCubic(p)) * camDist);
+      camera.lookAt(0.0, 1.45, 0);
+      const scaleUp = Easing.easeOutBack(clamp(t / 1.4, 0, 1));
+      cubeGroup.scale.setScalar(lerp(0.25, 0.98, scaleUp));
+      cubeGroup.rotation.y = t * 0.55;
+      cubeGroup.rotation.x = Math.sin(t * 0.6) * 0.18;
+      // Match height with monolith dynamically
+      cubeGroup.position.y = lerp(-0.8, 0.65, Easing.easeOutCubic(clamp((t - 0.5) / 2.0, 0, 1)));
+      const burst = Easing.easeOutCubic(clamp((t - anchorT) / 0.9, 0, 1));
+      for (const c of cells) {
+        c.position.copy(c.userData.base).multiplyScalar(1 + burst * 0.65);
+      }
+      shockRing.scale.setScalar(1 + burst * 3.8);
+      shockRing.material.opacity = burst > 0 ? Math.max(0, (1 - burst) * 0.95) : 0;
+      monolith.rotation.y = -0.25 + t * 0.08;
+    };
+  } else if (metaphor === "domino_crash") {
+    // Realistic cascading 3D dominos toppling + plunging market wipeout curve!
+    const count = 9;
+    const dominos = [];
+    for (let i = 0; i < count; i++) {
+      const scaleH = 0.85 + i * 0.08;
+      const g = new THREE.Group();
+      g.position.set(-5.8 + i * 1.48, -2.18, 0);
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 2.35 * scaleH, 1.45),
+        new THREE.MeshStandardMaterial({
+          color: i >= 6 ? roseColor : ivoryColor,
+          roughness: 0.35,
+          metalness: 0.18,
+          emissive: i >= 6 ? new THREE.Color(secondaryHex).multiplyScalar(0.28) : 0x000000,
+        })
+      );
+      block.position.y = 1.175 * scaleH;
+      block.castShadow = true;
+      g.add(block);
+      // Glowing pip stripe
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.14, 1.05),
+        new THREE.MeshBasicMaterial({ color: i >= 6 ? 0xffffff : accentColor })
+      );
+      stripe.position.y = 1.5 * scaleH;
+      g.add(stripe);
+      world.add(g);
+      dominos.push({ g, i });
+    }
+    const wave = new THREE.Mesh(
+      new THREE.RingGeometry(0.8, 1.2, 64),
+      new THREE.MeshBasicMaterial({ color: roseColor, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+    );
+    wave.rotation.x = -Math.PI / 2;
+    wave.position.set(2.4, -2.14, 0);
+    world.add(wave);
+
+    // Floating red stock crash line behind dominos
+    const pts = [];
+    for (let i = 0; i < 24; i++) {
+      const u = i / 23;
+      const drop = u < 0.45 ? 0 : Math.pow((u - 0.45) / 0.55, 1.6) * 4.4;
+      pts.push(new THREE.Vector3(-6.5 + u * 13.5, 3.6 + Math.sin(u * 12) * 0.18 - drop, -2.6));
+    }
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const crashLine = new THREE.Line(
+      lineGeo,
+      new THREE.LineBasicMaterial({ color: roseColor, linewidth: 2 })
+    );
+    world.add(crashLine);
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(lerp(-4.2, 3.6, p), lerp(3.4, 2.4, p), lerp(12.8, 11.2, p) * camDist);
+      camera.lookAt(lerp(-0.8, 1.2, p), 1.35, 0);
+      const startFall = Math.max(0.2, anchorT - 2.6);
+      for (const d of dominos) {
+        const hitT = startFall + d.i * 0.30;
+        const f = easeInQuad(clamp((t - hitT) / 0.48, 0, 1));
+        d.g.rotation.z = -f * (d.i === count - 1 ? 1.48 : 1.02);
+      }
+      const wP = Easing.easeOutCubic(clamp((t - anchorT) / 0.85, 0, 1));
+      wave.scale.setScalar(1 + wP * 7.2);
+      wave.material.opacity = wP > 0 ? Math.max(0, (1 - wP) * 0.85) : 0;
+      const drawn = Math.floor(lerp(2, pts.length, clamp(t / (anchorT + 0.5), 0, 1)));
+      crashLine.geometry.setDrawRange(0, drawn);
+    };
+  } else if (metaphor === "vault_vs_file") {
+    // Left: Locked API Vault with packets bouncing off; Right: Open glowing file flying to local rig
+    const vault = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 3.6, 2.4),
+      new THREE.MeshStandardMaterial({ color: 0x262321, roughness: 0.32, metalness: 0.8 })
+    );
+    vault.position.set(-3.2, 0.2, 0);
+    vault.castShadow = true;
+    world.add(vault);
+    const gate = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.12, 16, 48),
+      new THREE.MeshStandardMaterial({ color: roseColor, emissive: roseColor, emissiveIntensity: 0.9 })
+    );
+    gate.position.set(-3.2, 0.2, 1.3);
+    world.add(gate);
+
+    const apiPackets = [];
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 16, 16),
+        new THREE.MeshBasicMaterial({ color: roseColor })
+      );
+      world.add(m);
+      apiPackets.push(m);
+    }
+
+    // Right: Local workstation slab + glowing downloadable weight file cube
+    const rig = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.45, 2.4),
+      new THREE.MeshStandardMaterial({ color: 0x332f2b, roughness: 0.4, metalness: 0.65 })
+    );
+    rig.position.set(3.2, -1.25, 0);
+    rig.castShadow = true;
+    world.add(rig);
+
+    const fileCube = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.15, 0),
+      new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.95, roughness: 0.2, metalness: 0.5 })
+    );
+    fileCube.position.set(3.2, 3.2, 0);
+    fileCube.castShadow = true;
+    world.add(fileCube);
+
+    const localHalo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.05, 12, 72),
+      new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.7 })
+    );
+    localHalo.rotation.x = Math.PI / 2;
+    localHalo.position.set(3.2, -0.95, 0);
+    world.add(localHalo);
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(Math.sin(p * 1.1) * 1.6, 2.4, lerp(13.2, 11.2, p) * camDist);
+      camera.lookAt(0, 1.15, 0);
+      gate.rotation.z = t * 1.4;
+      apiPackets.forEach((pk, i) => {
+        const cycle = ((t * 1.3 + i * 0.45) % 2.0);
+        const bounce = cycle < 1.0 ? lerp(-0.4, -2.1, cycle) : lerp(-2.1, -0.2, cycle - 1.0);
+        pk.position.set(-3.2 + Math.sin(i * 1.4) * 0.55, 0.2 + Math.cos(i) * 0.4, 1.3 + (1.0 - Math.abs(bounce)));
+      });
+      const land = easeOutBounce(clamp((t - Math.max(0.6, anchorT - 0.8)) / 1.4, 0, 1));
+      fileCube.position.y = lerp(3.4, 0.35, land);
+      fileCube.rotation.y = t * 1.25;
+      fileCube.rotation.x = Math.sin(t * 0.8) * 0.22;
+      localHalo.scale.setScalar(1 + Math.sin(t * 3.5) * 0.08 + (land > 0.8 ? 0.2 : 0));
+    };
+  } else if (metaphor === "gap_collapse") {
+    // 3D depth twin performance rails where the vertical gap physically collapses from 8% -> 1.7%
+    const segs = 14;
+    const topBars = [];
+    const botBars = [];
+    const gapBars = [];
+    for (let i = 0; i < segs; i++) {
+      const u = i / (segs - 1);
+      const x = -5.8 + u * 11.6;
+      const topH = 4.6 + Math.sin(u * 2.5) * 0.2;
+      const gapSize = lerp(3.2, 0.52, Math.pow(u, 1.35));
+      const botH = topH - gapSize;
+
+      const tNode = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.34, 0.65),
+        new THREE.MeshStandardMaterial({ color: ivoryColor, roughness: 0.3, metalness: 0.35 })
+      );
+      tNode.position.set(x, -2.0 + topH, -0.5);
+      world.add(tNode);
+
+      const bNode = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.34, 0.65),
+        new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.8, roughness: 0.25 })
+      );
+      bNode.position.set(x, -2.0 + botH, 0.3);
+      world.add(bNode);
+
+      const gRibbon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, gapSize, 0.22),
+        new THREE.MeshBasicMaterial({ color: roseColor, transparent: true, opacity: 0.65 })
+      );
+      gRibbon.position.set(x, -2.0 + botH + gapSize / 2, -0.1);
+      world.add(gRibbon);
+
+      topBars.push(tNode);
+      botBars.push(bNode);
+      gapBars.push(gRibbon);
+    }
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(lerp(-3.2, 3.6, p), lerp(2.5, 2.0, p), lerp(13.2, 10.6, p) * camDist);
+      camera.lookAt(lerp(-0.9, 1.3, p), 1.85, 0);
+      const reveal = clamp(t / Math.max(2.0, anchorT + 0.9), 0, 1);
+      for (let i = 0; i < segs; i++) {
+        const s = Easing.easeOutCubic(clamp((reveal * segs - i * 0.75) / 1.8, 0, 1));
+        topBars[i].scale.setScalar(Math.max(0.01, s));
+        botBars[i].scale.setScalar(Math.max(0.01, s));
+        gapBars[i].scale.set(Math.max(0.01, s), Math.max(0.01, s), 1);
+      }
+    };
+  } else if (metaphor === "exploded_layers") {
+    // Exploded 3D AI model stack: glowing "weights" lifts up revealing locked redacted training-data core
+    const stack = new THREE.Group();
+    world.add(stack);
+    const layerData = [
+      { y: -1.1, col: 0x1c1917, em: roseColor, emi: 0.75, h: 0.75, w: 4.8 }, // Training data (hidden/locked!)
+      { y: 0.0, col: 0x3b3530, em: new THREE.Color(0x000000), emi: 0, h: 0.55, w: 4.4 }, // Training code
+      { y: 1.0, col: accentColor, em: accentColor, emi: 0.7, h: 0.55, w: 4.8 }, // Open weights slab
+    ];
+    const slabs = layerData.map((ld, idx) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(ld.w, ld.h, ld.w * 0.72),
+        new THREE.MeshStandardMaterial({ color: ld.col, emissive: ld.em, emissiveIntensity: ld.emi, roughness: 0.28, metalness: 0.65 })
+      );
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(ld.w + 0.03, ld.h + 0.03, ld.w * 0.72 + 0.03)),
+        new THREE.LineBasicMaterial({ color: idx === 0 ? roseColor : idx === 2 ? ivoryColor : accentColor, transparent: true, opacity: 0.45 })
+      );
+      m.add(edges);
+      m.position.y = ld.y;
+      m.castShadow = true;
+      stack.add(m);
+      return { m, baseY: ld.y };
+    });
+
+    const lockRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.9, 0.08, 16, 80),
+      new THREE.MeshBasicMaterial({ color: roseColor, transparent: true, opacity: 0.85 })
+    );
+    lockRing.rotation.x = Math.PI / 2;
+    lockRing.position.y = -1.1;
+    stack.add(lockRing);
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(Math.sin(p * 1.4 - 0.5) * 3.8, lerp(3.8, 2.2, p), lerp(12.8, 10.6, p) * camDist);
+      camera.lookAt(0, 1.35, 0);
+      stack.rotation.y = t * 0.36;
+      const explode = Easing.easeOutCubic(clamp((t - 0.5) / Math.max(1.2, anchorT), 0, 1));
+      slabs[0].m.position.y = slabs[0].baseY - explode * 0.55;
+      slabs[1].m.position.y = slabs[1].baseY + explode * 0.1;
+      slabs[2].m.position.y = slabs[2].baseY + explode * 1.1;
+      lockRing.position.y = slabs[0].m.position.y;
+      lockRing.scale.setScalar(1 + Math.sin(t * 4.5) * 0.07 + explode * 0.15);
+    };
+  } else if (metaphor === "infra_network") {
+    // Living 3D compute infrastructure city radiating glowing data beams outward like Linux
+    const city = new THREE.Group();
+    world.add(city);
+    const nodes = [];
+    for (let x = -3; x <= 3; x++) {
+      for (let z = -3; z <= 3; z++) {
+        const dist = Math.hypot(x, z);
+        const h = Math.max(0.45, (4.2 - dist) * 0.85);
+        const isCenter = x === 0 && z === 0;
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.76, h, 0.76),
+          new THREE.MeshStandardMaterial({
+            color: isCenter ? accentColor : 0x2c2926,
+            emissive: isCenter ? accentColor : dist < 2.2 ? new THREE.Color(accentHex).multiplyScalar(0.28) : 0x000000,
+            emissiveIntensity: isCenter ? 1.4 : 0.6,
+            roughness: 0.32,
+            metalness: 0.72,
+          })
+        );
+        m.position.set(x * 1.35, -2.18 + h / 2, z * 1.35);
+        m.userData.dist = dist;
+        m.userData.h = h;
+        m.castShadow = true;
+        city.add(m);
+        nodes.push(m);
+      }
+    }
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(Math.sin(p * 1.1) * 7.8 * camDist, lerp(7.0, 4.6, p), Math.cos(p * 1.1) * 9.4 * camDist);
+      camera.lookAt(0, 0.65, 0);
+      const wave = clamp((t - 0.1) / Math.max(1.8, anchorT), 0, 1.4) * 4.5;
+      for (const n of nodes) {
+        const active = Easing.easeOutCubic(clamp((wave - n.userData.dist * 0.65) / 1.1, 0, 1));
+        const pulse = 1 + Math.sin(t * 3.0 - n.userData.dist) * 0.14;
+        n.scale.y = Math.max(0.08, active * pulse);
+        n.position.y = -2.18 + (n.userData.h * n.scale.y) / 2;
+      }
+    };
+  } else {
+    // orbital_ecosystem: rotating 3D faceted globe with golden orbital arcs & satellites
+    const globeGroup = new THREE.Group();
+    globeGroup.position.y = 0.25;
+    world.add(globeGroup);
+
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(2.45, 2),
+      new THREE.MeshStandardMaterial({ color: 0x201d1a, roughness: 0.55, metalness: 0.65, flatShading: true })
+    );
+    globeGroup.add(core);
+    const wire = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(2.5, 2),
+      new THREE.MeshBasicMaterial({ color: accentColor, wireframe: true, transparent: true, opacity: 0.34 })
+    );
+    globeGroup.add(wire);
+
+    const rings = [];
+    for (let i = 0; i < 3; i++) {
+      const r = new THREE.Mesh(
+        new THREE.TorusGeometry(3.25 + i * 0.52, 0.035, 12, 96),
+        new THREE.MeshBasicMaterial({ color: i === 1 ? ivoryColor : accentColor, transparent: true, opacity: 0.72 })
+      );
+      r.rotation.x = 0.65 + i * 0.55;
+      r.rotation.y = i * 0.9;
+      globeGroup.add(r);
+      rings.push(r);
+    }
+
+    const sats = [];
+    for (let i = 0; i < 8; i++) {
+      const s = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 14, 14),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? accentColor : roseColor })
+      );
+      globeGroup.add(s);
+      sats.push({ s, r: 3.3 + (i % 3) * 0.5, spd: 0.8 + i * 0.14, off: i * 1.1 });
+    }
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      camera.position.set(Math.sin(p * 0.8) * 1.8, 1.65, lerp(13.0, 10.6, p) * camDist);
+      camera.lookAt(0, 1.55, 0);
+      globeGroup.rotation.y = t * 0.38;
+      rings.forEach((r, i) => {
+        r.rotation.z = t * (0.28 + i * 0.12) * (i % 2 === 0 ? 1 : -1);
+      });
+      sats.forEach((o) => {
+        const a = t * o.spd + o.off;
+        o.s.position.set(Math.cos(a) * o.r, Math.sin(a * 0.8) * 1.4, Math.sin(a) * o.r);
+      });
+    };
+  }
+
+  st.start((t) => {
+    updateWorld(t);
+    dust.rotation.y = t * 0.04;
+    renderer.render(scene, camera);
+
+    const ctx = st.ctx;
+    // Soft cinema vignette for high-contrast floating typography (NO cards, NO blue!)
+    ctx.save();
+    const vg = ctx.createRadialGradient(st.W * 0.5, st.H * 0.45, st.W * 0.16, st.W * 0.5, st.H * 0.5, st.W * 0.85);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(9,9,11,0.58)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, st.W, st.H);
+    ctx.restore();
+
+    // Floating kinetic hero cue synced to the EXACT anchor_word spoken timestamp!
+    const cueText = String(sp.visual_cue || sp.headline || "").trim();
+    const cueSub = String(sp.subline || "").trim();
+    const popStart = Math.max(0.25, anchorT - 0.18);
+    const enter = Easing.easeOutBack(clamp((t - popStart) / 0.48, 0, 1));
+    const introAlpha = Easing.easeOutCubic(clamp((t - 0.15) / 0.42, 0, 1));
+
+    // Tiny editorial eyebrow (top-left, fades gently — unobstructed 3D!)
+    if (sp.eyebrow || sp.chapter) {
+      st.drawText(String(sp.eyebrow || sp.chapter).toUpperCase(), st.safe.left, st.safe.top + (st.isPortrait ? 38 : 22), {
+        size: st.isPortrait ? 22 : 18,
+        weight: 800,
+        family: '"JetBrains Mono", ui-monospace, monospace',
+        color: accentHex,
+        align: "left",
+        baseline: "top",
+        alpha: introAlpha * 0.92,
+      });
+    }
+
+    // Punchy floating impact word/number locked to anchor_word (NO box/card behind it!)
+    if (cueText && t >= popStart) {
+      const fSize = st.isPortrait ? 76 : 78;
+      const cx = st.W / 2;
+      const cy = st.safe.top + (st.isPortrait ? 190 : 104);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(lerp(0.68, 1.0, enter), lerp(0.68, 1.0, enter));
+      ctx.shadowColor = "rgba(0,0,0,0.92)";
+      ctx.shadowBlur = 32;
+      st.drawText(cueText, 0, 0, {
+        size: fSize,
+        weight: 900,
+        family: 'Inter, -apple-system, "Helvetica Neue", sans-serif',
+        color: "#FAFAF9",
+        align: "center",
+        baseline: "middle",
+        alpha: clamp((t - popStart) / 0.25, 0, 1),
+        maxWidth: st.safe.w * 0.9,
+      });
+      if (cueSub) {
+        st.drawText(cueSub, 0, fSize * 0.74, {
+          size: st.isPortrait ? 28 : 26,
+          weight: 700,
+          color: accentHex,
+          align: "center",
+          baseline: "middle",
+          alpha: clamp((t - popStart - 0.15) / 0.35, 0, 1),
+          maxWidth: st.safe.w * 0.85,
+        });
+      }
+      ctx.restore();
+    }
+  });
+</script>
+</body>
+</html>

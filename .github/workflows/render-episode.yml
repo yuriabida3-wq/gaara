@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'Episode folder name (optimus-hybrid-demo, optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
+        description: 'Episode folder name (open-source-ai-40s, optimus-hybrid-demo, optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
         required: true
-        default: 'optimus-hybrid-demo'
+        default: 'open-source-ai-40s'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -239,7 +239,7 @@ jobs:
             const fs = require("fs");
             const epPath = "episodes/${{ inputs.episode_id }}/episode.json";
             const ep = JSON.parse(fs.readFileSync(epPath, "utf8"));
-            const scenes = ep.scenes.map((s, idx) => ({ id: s.id, idx, engine: "explainer_stage", style_id: s.style_id || "editorial-stage-pro" }));
+            const scenes = ep.scenes.map((s, idx) => ({ id: s.id, idx, engine: "explainer_stage", style_id: s.style_id || "cinematic-explainer-film" }));
             const reqAspect = "${{ inputs.aspect }}";
             const aspects = reqAspect === "both" ? ["16:9", "9:16"] : [reqAspect];
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `scenes=${JSON.stringify(scenes)}\n`);

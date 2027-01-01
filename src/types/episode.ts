@@ -208,6 +208,9 @@ export interface SceneData {
 
   // chapter_bumper
   chapter_number?: string;
+
+  // cinematic-explainer-film 3D visual metaphor
+  visual_metaphor?: string;
 }
 
 export interface EpisodeScene {
@@ -221,6 +224,9 @@ export interface EpisodeScene {
   sfx?: SfxCue;
   engine?: SceneEngine;
   style_id?: string;
+  visual_metaphor?: string;
+  visual_cue?: string;
+  anchor_word?: string;
   style_payload?: Record<string, unknown>;
   sfx_events?: SfxEvent[];
   source_ids: string[];

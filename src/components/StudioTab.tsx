@@ -14,7 +14,7 @@ import {
 } from '../types/episode.ts';
 import { formatTimestamp } from '../lib/validate.ts';
 import { parseApiResponse } from '../lib/apiClient.ts';
-import { CinemaStage } from './CinemaStage.tsx';
+import { RemotionHybridStage } from './RemotionHybridStage.tsx';
 
 interface StudioTabProps {
   episode: Episode;
@@ -26,6 +26,7 @@ interface StudioTabProps {
   onAccentChange: (a: AccentTheme) => void;
   onEpisodeGenerated: (ep: Episode) => void;
   onResetSample: () => void;
+  onLoadOpenSource40s?: () => void;
   onLoadHelium: () => void;
   onLoadStarship: () => void;
   onLoadFable: () => void;
@@ -53,6 +54,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onAccentChange,
   onEpisodeGenerated,
   onResetSample,
+  onLoadOpenSource40s,
   onLoadHelium,
   onLoadStarship,
   onLoadFable,
@@ -77,7 +79,6 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const pal = ACCENT_PALETTES[accent];
 
   const handleRepoIngest = async () => {
     setError(null);
@@ -150,19 +151,50 @@ export const StudioTab: React.FC<StudioTabProps> = ({
     }
   };
 
+  const handleDirectExplainer = async () => {
+    setError(null);
+    setStatusMsg(null);
+    setLoading(true);
+    try {
+      const resp = await fetch('/api/direct-explainer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: topic.trim() || 'Open-source AI and the future of AI',
+          notes: notes === STARTER_NOTES ? '' : notes.trim(),
+          targetDurationSec: 40,
+          accent: accent === 'cyan' ? 'amber' : accent,
+        }),
+      });
+      const parsed = await parseApiResponse<{ episode?: Episode }>(resp);
+      if (!parsed.ok || !parsed.data?.episode) {
+        setError(parsed.error || 'Gemini Visual Director failed.');
+        return;
+      }
+      onEpisodeGenerated(parsed.data.episode);
+      setStatusMsg(
+        `Gemini directed "${parsed.data.episode.title}" (${parsed.data.episode.scenes.length} animated 3D scenes, synced to anchor words).`
+      );
+    } catch (err) {
+      setError((err as Error).message || 'Network error while contacting Gemini Visual Director.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* Left: Brief -> Script Form */}
-      <section className="xl:col-span-5 rounded-xl bg-[#0a101d] border border-white/10 p-5 md:p-6 flex flex-col gap-5">
+      <section className="xl:col-span-5 rounded-xl bg-[#111113] border border-white/10 p-5 md:p-6 flex flex-col gap-5">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-xl font-semibold text-white tracking-tight">
-              Brief to Script Architect
+              Cinematic 3D Explainer Director
             </h1>
-            <p className="text-sm text-slate-400 mt-1.5 leading-relaxed">
+            <p className="text-sm text-stone-400 mt-1.5 leading-relaxed">
               {inputMode === 'repo'
-                ? 'Paste any GitHub owner/repo or URL to generate a hybrid Remotion + 3D ExplainerStage launch episode.'
-                : 'Paste verified news notes and URLs to build a retention-checked episode JSON with cited sources and tagged 9:16 Shorts.'}
+                ? 'Paste any GitHub owner/repo or URL to generate an animated 3D ExplainerStage launch episode.'
+                : 'Use Gemini to choreograph a 40s continuous 3D animated explainer synced word-for-word to narration — zero static card templates.'}
             </p>
           </div>
         </div>
@@ -358,60 +390,79 @@ export const StudioTab: React.FC<StudioTabProps> = ({
           )}
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            {inputMode === 'notes' && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleDirectExplainer}
+                className="px-5 py-2.5 rounded-lg text-sm font-semibold text-[#09090b] flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap bg-amber-400"
+              >
+                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                Direct 40s Animated Explainer (Gemini)
+              </button>
+            )}
             <button
               type="submit"
               disabled={loading}
-              className="px-5 py-2.5 rounded-lg text-sm font-semibold text-[#04060b] flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap"
-              style={{ backgroundColor: pal.hex }}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-stone-100 border border-white/20 bg-white/10 flex items-center justify-center gap-2 transition-colors hover:bg-white/15 disabled:opacity-60 whitespace-nowrap"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {loading
                 ? inputMode === 'repo' ? 'Ingesting...' : 'Generating...'
-                : inputMode === 'repo' ? 'Build Repo Explainer' : 'Generate Episode'}
+                : inputMode === 'repo' ? 'Build Repo Explainer' : 'Full Episode JSON'}
             </button>
+            {onLoadOpenSource40s && (
+              <button
+                type="button"
+                onClick={onLoadOpenSource40s}
+                className="px-4 py-2.5 rounded-lg text-sm font-medium text-amber-200 border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 transition-colors whitespace-nowrap"
+              >
+                Open-Source AI (40s 3D)
+              </button>
+            )}
             {onLoadHybridStress && (
               <button
                 type="button"
                 onClick={onLoadHybridStress}
-                className="px-4 py-2.5 rounded-lg text-sm font-medium text-cyan-100 border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 transition-colors whitespace-nowrap"
+                className="px-4 py-2.5 rounded-lg text-sm font-medium text-stone-200 border border-white/15 hover:bg-white/10 transition-colors whitespace-nowrap"
               >
-                Optimus Hybrid (Remotion + 3D)
+                Optimus 3D
               </button>
             )}
             <button
               type="button"
               onClick={onLoadOptimus}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium text-emerald-200 border border-emerald-400/45 bg-emerald-500/15 hover:bg-emerald-500/25 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-300 border border-white/12 hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Optimus Gen 3 Uncut Review
+              Optimus Review
             </button>
             <button
               type="button"
               onClick={onLoadFable}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium text-violet-200 border border-violet-400/40 bg-violet-500/12 hover:bg-violet-500/20 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-300 border border-white/12 hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Fable 5.2 Review (16:9)
+              Fable 5.2
             </button>
             <button
               type="button"
               onClick={onLoadStarship}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium text-amber-200 border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-300 border border-white/12 hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Starship 3D (Short)
+              Starship 3D
             </button>
             <button
               type="button"
               onClick={onLoadHelium}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium text-cyan-200 border border-cyan-400/35 bg-cyan-500/10 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-300 border border-white/12 hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Helium vs Opus 5.5
+              Helium vs Opus
             </button>
             <button
               type="button"
               onClick={onResetSample}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium text-slate-300 border border-white/12 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
+              className="px-3.5 py-2 rounded-lg text-xs font-medium text-stone-400 border border-white/10 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap"
             >
-              Sample Episode
+              Sample
             </button>
           </div>
         </form>
@@ -538,13 +589,12 @@ export const StudioTab: React.FC<StudioTabProps> = ({
           </button>
         </div>
 
-        <CinemaStage
+        <RemotionHybridStage
           episode={episode}
           aspect={aspect}
           accent={accent}
           onAspectChange={onAspectChange}
           onAccentChange={onAccentChange}
-          compact
         />
       </section>
     </div>

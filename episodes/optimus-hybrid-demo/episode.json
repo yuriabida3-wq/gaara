@@ -96,7 +96,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s02-hand-dof",
@@ -217,7 +217,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s05-spec-vs",
@@ -267,7 +267,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s06-spec-race",
@@ -339,7 +339,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s07-actuator-test",
@@ -379,7 +379,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s08-timeline",
@@ -429,7 +429,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     },
     {
       "id": "s09-power-dock",
@@ -502,7 +502,7 @@
           "gain": 0.72
         }
       ],
-      "style_id": "editorial-stage-pro"
+      "style_id": "cinematic-explainer-film"
     }
   ],
   "render_engine": "explainer_stage",

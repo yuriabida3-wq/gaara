@@ -1018,6 +1018,229 @@ ${notes}`,
     }
   });
 
+  const EXPLAINER_METAPHORS = [
+    'neural_cube',
+    'domino_crash',
+    'vault_vs_file',
+    'gap_collapse',
+    'exploded_layers',
+    'infra_network',
+    'orbital_ecosystem',
+  ] as const;
+
+  const EXPLAINER_DIRECTOR_SYSTEM = `You are a Cinematic 3D Explainer Director creating a tight ~40-second continuous animated explainer (NO static cards, NO bullet screenshots, NO fluff intros).
+Each scene is rendered in Three.js using one of 7 bespoke animated 3D visual metaphors:
+- neural_cube: towering closed monolith vs agile glowing tensor cube that bursts open on anchor_word
+- domino_crash: 9 cascading 3D dominos toppling with a plunging market curve & shock wave
+- vault_vs_file: locked API vault bouncing packets vs glowing file cube landing on a local rig
+- gap_collapse: 3D twin-rail chart where the red performance gap physically shrinks together
+- exploded_layers: 3D model slab stack peeling open to reveal a locked hidden core underneath
+- infra_network: 7x7 isometric compute city radiating pulsing waves outward
+- orbital_ecosystem: rotating faceted 3D globe with golden orbital arcs and satellites
+
+STRICT RULES:
+1. Total runtime of all scenes summed MUST be between 36 and 44 seconds (target 6-7 scenes of ~5.5-6.5s each).
+2. Assign a DIFFERENT visual_metaphor to consecutive scenes so every beat feels fresh and cinematic.
+3. Choose anchor_word to be a SINGLE spoken word that literally appears in that scene's narration — the 3D explosion/impact animation and visual_cue slam fire on the EXACT millisecond that word is spoken!
+4. Keep visual_cue super punchy (1-3 words, e.g. "FREE", "$500B GONE", "8% → 1.7%", "FILE vs API").
+5. Write crisp spoken narration (10-18 words per scene, natural rhythm, zero "welcome back" / "in this video").
+6. Include honest cited sources in sources[] (use URLs from notes if provided, otherwise https://example.com/source-needed and note in label).
+7. Include at least one data.caveat explaining the real catch/trade-off.
+8. Every non-bumper scene must cite valid source_ids from sources[]. Never repeat the same scene type back-to-back.`;
+
+  const EXPLAINER_DIRECTOR_SCHEMA = {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      title: { type: 'string' },
+      slug: { type: 'string' },
+      topic: { type: 'string' },
+      creator_pov: { type: 'string' },
+      community_prompt: { type: 'string' },
+      open_loop: { type: 'string' },
+      payoff_scene_id: { type: 'string' },
+      sources: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            label: { type: 'string' },
+            publisher: { type: 'string' },
+            url: { type: 'string' },
+            published_at: { type: 'string' },
+          },
+          required: ['id', 'label', 'publisher', 'url', 'published_at'],
+        },
+      },
+      packaging: {
+        type: 'object',
+        properties: {
+          title_options: { type: 'array', items: { type: 'string' } },
+          thumbnail_text: { type: 'string' },
+          description: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+          ai_disclosure_note: { type: 'string' },
+        },
+        required: ['title_options', 'thumbnail_text', 'description', 'tags', 'ai_disclosure_note'],
+      },
+      scenes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            type: {
+              type: 'string',
+              enum: [
+                'hook_slam',
+                'vs_battle',
+                'big_stat',
+                'bench_race',
+                'headline_zoom',
+                'terminal_demo',
+                'tweet_card',
+                'evidence_pan',
+                'timeline_node',
+                'chapter_bumper',
+              ],
+            },
+            chapter: { type: 'string' },
+            duration_sec: { type: 'number' },
+            visual_metaphor: { type: 'string', enum: [...EXPLAINER_METAPHORS] },
+            visual_cue: { type: 'string' },
+            anchor_word: { type: 'string' },
+            narration: { type: 'string' },
+            voice_style: { type: 'string' },
+            short_hook: { type: 'string' },
+            export_short: { type: 'boolean' },
+            source_ids: { type: 'array', items: { type: 'string' } },
+            sfx: { type: 'string', enum: ['none', 'impact', 'whoosh', 'riser', 'ping'] },
+            data: {
+              type: 'object',
+              properties: {
+                eyebrow: { type: 'string' },
+                headline: { type: 'string' },
+                subline: { type: 'string' },
+                caveat: { type: 'string' },
+              },
+              required: ['eyebrow', 'headline', 'subline'],
+            },
+          },
+          required: [
+            'id',
+            'type',
+            'chapter',
+            'duration_sec',
+            'visual_metaphor',
+            'visual_cue',
+            'anchor_word',
+            'narration',
+            'voice_style',
+            'source_ids',
+            'sfx',
+            'data',
+          ],
+        },
+      },
+    },
+    required: ['id', 'title', 'slug', 'topic', 'sources', 'packaging', 'scenes'],
+  };
+
+  app.post('/api/direct-explainer', async (req, res) => {
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+    const targetDurationSec = Math.max(25, Math.min(90, Number(req.body?.targetDurationSec) || 40));
+    const accent = ['amber', 'red', 'violet'].includes(req.body?.accent) ? req.body.accent : 'amber';
+
+    if (!topic && notes.length < 20) {
+      return res.status(400).json({
+        error: 'Provide a topic or at least 20 characters of notes to direct a 40s animated explainer.',
+      });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server yet. Add it in Secrets to run the Gemini Visual Director.',
+      });
+    }
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: EXPLAINER_DIRECTOR_SYSTEM,
+        input: `Direct a ${targetDurationSec}-second animated 3D explainer video.
+Topic: ${topic || 'Derived from notes below'}
+Target total duration: ${targetDurationSec}s (sum of scene duration_sec)
+Accent theme: ${accent}
+Verified notes / URLs:
+${notes || '(No extra notes — stick to established facts for the topic and clearly flag sources.)'}`,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: EXPLAINER_DIRECTOR_SCHEMA,
+        },
+      });
+
+      const rawText = (interaction.output_text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({ error: 'Gemini returned an empty response.' });
+      }
+      const parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
+      const safeSlug = String(parsed.slug || parsed.id || 'gemini-explainer')
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'gemini-explainer';
+
+      const scenes = Array.isArray(parsed.scenes)
+        ? parsed.scenes.map((sc: Record<string, unknown>, i: number) => {
+            const metaphor = EXPLAINER_METAPHORS.includes(sc.visual_metaphor as (typeof EXPLAINER_METAPHORS)[number])
+              ? String(sc.visual_metaphor)
+              : EXPLAINER_METAPHORS[i % EXPLAINER_METAPHORS.length];
+            const dur = Math.max(3.5, Math.min(10, Number(sc.duration_sec) || 5.8));
+            const dataObj = (sc.data && typeof sc.data === 'object' ? sc.data : {}) as Record<string, unknown>;
+            return {
+              ...sc,
+              duration_sec: Number(dur.toFixed(1)),
+              engine: 'explainer_stage',
+              style_id: 'cinematic-explainer-film',
+              visual_metaphor: metaphor,
+              sfx_events: [
+                { t: 0.15, sfx: i === 0 ? 'riser' : 'whoosh', gain: 0.55 },
+                { t: Number(Math.max(0.8, dur * 0.62).toFixed(2)), sfx: sc.sfx === 'impact' ? 'impact' : 'chime', gain: 0.78 },
+              ],
+              data: {
+                ...dataObj,
+                visual_metaphor: metaphor,
+              },
+            };
+          })
+        : [];
+
+      const episode = {
+        ...parsed,
+        id: safeSlug,
+        slug: safeSlug,
+        format: 'long',
+        accent,
+        backdrop_theme: 'ai',
+        style_blueprint: 'deep_explainer',
+        voice_mode: 'synthetic_disclosed',
+        render_engine: 'explainer_stage',
+        bgm_style: 'editorial_pulse',
+        signature_test: 'Visual Metaphor Sync',
+        is_demo: false,
+        scenes,
+      };
+      return res.json({ episode });
+    } catch (err) {
+      const msg = (err as Error)?.message || 'Gemini Visual Director failed.';
+      return res.status(502).json({ error: msg });
+    }
+  });
+
   const cleanSpokenText = (raw: string): string => {
     return String(raw || '')
       .replace(/\s+/g, ' ')

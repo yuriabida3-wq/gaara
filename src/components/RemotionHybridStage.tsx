@@ -59,8 +59,8 @@ const ExplainerStageFrame: React.FC<{
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const styleId = scene.style_id || 'editorial-stage-pro';
-  const isDataStyle = styleId === 'editorial-stage-pro';
+  const styleId = scene.style_id || 'cinematic-explainer-film';
+  const isCinematic = styleId === 'cinematic-explainer-film';
   const durSec = Math.max(1.5, Number(scene.duration_sec) || 6);
 
   const demoSrc = useMemo(() => {
@@ -69,16 +69,20 @@ const ExplainerStageFrame: React.FC<{
       id: scene.id,
       type: scene.type,
       style_id: styleId,
+      visual_metaphor: scene.visual_metaphor || scene.data?.visual_metaphor || '',
       chapter: scene.chapter || '',
       eyebrow: scene.data?.eyebrow || scene.chapter || '',
       headline: scene.data?.headline || scene.short_hook || '',
       subline: scene.data?.subline || '',
+      visual_cue: scene.visual_cue || scene.data?.headline || '',
+      anchor_word: scene.anchor_word || '',
       narration: scene.narration || '',
       duration: durSec,
       accentHex: STAGE_ACCENT_HEX[accent] || '#F59E0B',
-      bg: '#0B0B0C',
+      secondaryHex: '#FB7185',
+      bg: '#09090B',
       overlay: true,
-      showHeadline: !isDataStyle,
+      showHeadline: !isCinematic,
       showCaptions,
       data: scene.data || {},
     };
@@ -88,7 +92,7 @@ const ExplainerStageFrame: React.FC<{
         ? `&payload=${encodeURIComponent(scene.style_payload.encoded)}`
         : '';
     return `/explainer/styles/${id}/demo/index.html?aspect=${encodeURIComponent(aspect)}&capture=1&fit=1${encodedPayload}&scene=${encodeURIComponent(encodedScene)}`;
-  }, [styleId, scene, aspect, accent, durSec, isDataStyle, showCaptions]);
+  }, [styleId, scene, aspect, accent, durSec, isCinematic, showCaptions]);
 
   useEffect(() => {
     let settled = false;
@@ -390,7 +394,7 @@ export const RemotionHybridStage: React.FC<RemotionHybridStageProps> = ({
                   </span>
                   <span aria-hidden="true">·</span>
                   <span className="text-stone-200 font-mono-num">
-                    {activeSlot?.scene.style_id || 'editorial-stage-pro'}
+                    {activeSlot?.scene.style_id || 'cinematic-explainer-film'}
                   </span>
                 </div>
 
@@ -463,7 +467,8 @@ export const RemotionHybridStage: React.FC<RemotionHybridStageProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {schedule.map((slot) => {
           const active = slot.index === activeSlot?.index;
-          const sid = slot.scene.style_id || 'editorial-stage-pro';
+          const sid = slot.scene.style_id || 'cinematic-explainer-film';
+          const metaphorTag = slot.scene.visual_metaphor || slot.scene.data?.visual_metaphor;
           return (
             <button
               key={slot.scene.id}
@@ -478,7 +483,7 @@ export const RemotionHybridStage: React.FC<RemotionHybridStageProps> = ({
               <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num">
                 <span>{String(slot.index + 1).padStart(2, '0')} · {slot.durationSec.toFixed(1)}s</span>
                 <span style={{ color: accentHex }}>
-                  {sid === 'editorial-stage-pro' ? 'PRO' : '3D'}
+                  {metaphorTag ? '3D' : sid === 'cinematic-explainer-film' ? '3D' : 'FX'}
                 </span>
               </div>
               <div className="text-xs font-medium truncate mt-0.5 text-stone-200">

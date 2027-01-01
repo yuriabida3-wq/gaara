@@ -633,6 +633,17 @@ export class ExplainerStage {
     ctx.restore();
   }
 
+  getAnchorTime(anchorWord, fallbackSec = 1.6) {
+    const sp = this.scenePayload;
+    const words = Array.isArray(sp?.words) ? sp.words : [];
+    const target = String(anchorWord || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (target && words.length) {
+      const hit = words.find((w) => String(w.word || "").toLowerCase().replace(/[^a-z0-9]/g, "").includes(target));
+      if (hit && Number.isFinite(Number(hit.start))) return Number(hit.start);
+    }
+    return fallbackSec;
+  }
+
   _drawScenePayloadOverlay(t) {
     const sp = this.scenePayload;
     if (!sp || sp.overlay === false) return;
@@ -640,10 +651,10 @@ export class ExplainerStage {
     const dur = Math.max(1.0, Number(sp.duration) || this.meta.duration || 6);
     const ctx = this.ctx;
 
-    // 1. Subtle animated top-left chapter + headline scrim (fades out so 3D/shader shines)
+    // 1. Subtle animated top-left chapter + headline scrim (fades out so animation shines)
     if (sp.headline && sp.showHeadline !== false) {
-      const enter = Easing.easeOutCubic(clamp((t - 0.12) / 0.42, 0, 1));
-      const exit = 1 - Easing.easeInCubic(clamp((t - Math.min(dur - 0.6, 3.6)) / 0.48, 0, 1));
+      const enter = Easing.easeOutCubic(clamp((t - 0.1) / 0.4, 0, 1));
+      const exit = 1 - Easing.easeInCubic(clamp((t - Math.min(dur - 0.5, 3.2)) / 0.45, 0, 1));
       const alpha = Math.min(enter, exit);
       if (alpha > 0.02) {
         const padX = this.safe.left;
@@ -652,63 +663,77 @@ export class ExplainerStage {
         const maxW = this.safe.w * (this.isPortrait ? 0.92 : 0.62);
         ctx.save();
         ctx.globalAlpha = alpha;
-        // Soft matte charcoal scrim behind text (no box card, no blue!)
-        const grad = ctx.createLinearGradient(0, 0, 0, topY + (this.isPortrait ? 210 : 170));
-        grad.addColorStop(0, "rgba(10, 10, 11, 0.78)");
-        grad.addColorStop(0.7, "rgba(10, 10, 11, 0.32)");
+        const grad = ctx.createLinearGradient(0, 0, 0, topY + (this.isPortrait ? 200 : 160));
+        grad.addColorStop(0, "rgba(10, 10, 11, 0.72)");
+        grad.addColorStop(0.7, "rgba(10, 10, 11, 0.25)");
         grad.addColorStop(1, "rgba(10, 10, 11, 0)");
         ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, this.W, topY + (this.isPortrait ? 220 : 180));
+        ctx.fillRect(0, 0, this.W, topY + (this.isPortrait ? 210 : 170));
 
-        // Vertical accent bar
         ctx.fillStyle = accent;
-        ctx.fillRect(padX + shiftX, topY, 5, this.isPortrait ? 92 : 76);
+        ctx.fillRect(padX + shiftX, topY, 5, this.isPortrait ? 88 : 72);
 
         if (sp.chapter || sp.eyebrow) {
-          ctx.font = `700 ${this.isPortrait ? 22 : 18}px Inter, -apple-system, sans-serif`;
+          ctx.font = `700 ${this.isPortrait ? 22 : 17}px Inter, -apple-system, sans-serif`;
           ctx.fillStyle = accent;
           ctx.textAlign = "left";
           ctx.textBaseline = "top";
           ctx.fillText(String(sp.eyebrow || sp.chapter).toUpperCase(), padX + shiftX + 20, topY + 2, maxW);
         }
 
-        ctx.font = `800 ${this.isPortrait ? 44 : 40}px Inter, -apple-system, sans-serif`;
+        ctx.font = `800 ${this.isPortrait ? 44 : 38}px Inter, -apple-system, sans-serif`;
         ctx.fillStyle = "#FAFAF9";
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.shadowColor = "rgba(0,0,0,0.6)";
+        ctx.shadowColor = "rgba(0,0,0,0.65)";
         ctx.shadowBlur = 12;
-        ctx.fillText(String(sp.headline), padX + shiftX + 20, topY + (this.isPortrait ? 34 : 30), maxW);
+        ctx.fillText(String(sp.headline), padX + shiftX + 20, topY + (this.isPortrait ? 34 : 28), maxW);
         ctx.restore();
       }
     }
 
-    // 2. Word-synced kinetic captions inside safe zone
-    if (sp.showCaptions !== false && sp.narration) {
-      const words = String(sp.narration).trim().split(/\s+/).filter(Boolean);
-      if (words.length) {
-        const chunkSize = this.isPortrait ? 4 : 7;
-        const wordIdx = Math.min(words.length - 1, Math.floor((t / dur) * words.length));
+    // 2. Exact word-synced kinetic captions inside safe zone (uses timings.json words[] when present)
+    if (sp.showCaptions !== false && sp.customCaptions !== true) {
+      const timedWords = Array.isArray(sp.words) && sp.words.length > 0 ? sp.words : null;
+      const tokens = timedWords
+        ? timedWords.map((w) => String(w.word || "")).filter(Boolean)
+        : String(sp.narration || "").trim().split(/\s+/).filter(Boolean);
+      if (tokens.length) {
+        const chunkSize = this.isPortrait ? 4 : 6;
+        let wordIdx = 0;
+        if (timedWords) {
+          const found = timedWords.findIndex((w) => t >= Number(w.start) && t <= Number(w.end) + 0.08);
+          if (found >= 0) wordIdx = found;
+          else {
+            let lastStarted = 0;
+            for (let i = 0; i < timedWords.length; i++) {
+              if (t >= Number(timedWords[i].start)) lastStarted = i;
+            }
+            wordIdx = lastStarted;
+          }
+        } else {
+          wordIdx = Math.min(tokens.length - 1, Math.floor((t / dur) * tokens.length));
+        }
         const chunkIdx = Math.floor(wordIdx / chunkSize);
         const start = chunkIdx * chunkSize;
-        const chunkWords = words.slice(start, start + chunkSize);
+        const chunkWords = tokens.slice(start, start + chunkSize);
         const activeInChunk = wordIdx - start;
 
-        const fontSize = this.isPortrait ? 44 : 34;
-        const y = this.safe.bottom - (this.isPortrait ? 68 : 34);
+        const fontSize = this.isPortrait ? 46 : 36;
+        const y = this.safe.bottom - (this.isPortrait ? 68 : 38);
         ctx.save();
-        ctx.font = `700 ${fontSize}px Inter, -apple-system, sans-serif`;
+        ctx.font = `800 ${fontSize}px Inter, -apple-system, sans-serif`;
         const joined = chunkWords.join(" ");
-        const totalW = Math.min(this.safe.w - 40, ctx.measureText(joined).width);
-        const scaleFit = totalW < ctx.measureText(joined).width ? totalW / ctx.measureText(joined).width : 1;
+        const rawW = Math.max(1, ctx.measureText(joined).width);
+        const totalW = Math.min(this.safe.w - 40, rawW);
+        const scaleFit = totalW / rawW;
 
-        // Soft bottom vignette scrim for readability (no clunky pill card)
-        const bGrad = ctx.createLinearGradient(0, y - fontSize * 2.1, 0, this.H);
-        bGrad.addColorStop(0, "rgba(10,10,11,0)");
-        bGrad.addColorStop(0.55, "rgba(10,10,11,0.58)");
-        bGrad.addColorStop(1, "rgba(10,10,11,0.86)");
+        const bGrad = ctx.createLinearGradient(0, y - fontSize * 2.2, 0, this.H);
+        bGrad.addColorStop(0, "rgba(8,8,10,0)");
+        bGrad.addColorStop(0.55, "rgba(8,8,10,0.52)");
+        bGrad.addColorStop(1, "rgba(8,8,10,0.82)");
         ctx.fillStyle = bGrad;
-        ctx.fillRect(0, y - fontSize * 2.1, this.W, this.H - (y - fontSize * 2.1));
+        ctx.fillRect(0, y - fontSize * 2.2, this.W, this.H - (y - fontSize * 2.2));
 
         ctx.translate(this.W / 2, y);
         ctx.scale(scaleFit, scaleFit);
@@ -718,18 +743,19 @@ export class ExplainerStage {
         const widths = chunkWords.map((w) => ctx.measureText(w).width);
         const lineW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, chunkWords.length - 1);
         let cx = -lineW / 2;
-        ctx.shadowColor = "rgba(0,0,0,0.85)";
-        ctx.shadowBlur = 14;
+        ctx.shadowColor = "rgba(0,0,0,0.88)";
+        ctx.shadowBlur = 16;
         chunkWords.forEach((w, i) => {
-          ctx.fillStyle = i === activeInChunk ? accent : "#FAFAF9";
-          ctx.fillText(w, cx, 0);
+          const isAct = i === activeInChunk;
+          ctx.fillStyle = isAct ? accent : "#FAFAF9";
+          ctx.fillText(w, cx, isAct ? -2 : 0);
           cx += widths[i] + spaceW;
         });
         ctx.restore();
       }
     }
 
-    // 3. Slim bottom progress hairline (3px, matte neutral track + accent fill)
+    // 3. Slim bottom progress hairline (4px)
     const prog = clamp(t / dur, 0, 1);
     ctx.save();
     ctx.fillStyle = "rgba(255,255,255,0.14)";
