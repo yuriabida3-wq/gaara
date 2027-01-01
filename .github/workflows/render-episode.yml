@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'Episode folder name under episodes/'
+        description: 'Episode folder name (claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
         required: true
-        default: 'starship-reusable'
+        default: 'claude-fable-52-review'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -15,13 +15,13 @@ on:
           - render
         default: 'render'
       aspect:
-        description: 'Output aspect ratio'
+        description: 'Output aspect ratio (both exports 16:9 review + extracted 9:16 Shorts)'
         type: choice
         options:
           - '16:9'
           - '9:16'
           - 'both'
-        default: '9:16'
+        default: 'both'
       enable_whisper:
         description: 'Exact Gemini TTS word timestamps via faster-whisper (slower prepare)'
         type: boolean

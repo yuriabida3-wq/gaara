@@ -24,14 +24,20 @@ Convert the verified research notes into a strict JSON object conforming to `sch
 7. **Dual-Format Output (16:9 Long-Form + 9:16 Shorts)**
    - For `format: "long"`, tag 3–5 self-contained climax scenes with `"export_short": true`.
    - Give every `export_short: true` scene a punchy 2-second **`short_hook`** (max 90 chars) so extracted vertical Shorts hook scrollers immediately.
-8. **Voice Direction for Gemini TTS (`Fenrir`)**
-   Add crisp, plain-English `voice_style` acting notes on every scene.
-9. **Packaging**
-   Return 3 punchy title options, `thumbnail_text` (4 words or fewer), a source-credited description, tags, and an honest AI disclosure reminder.
+8. **Voice Direction for Gemini TTS (`Fenrir`) or Hybrid Human VO**
+   Add crisp, plain-English `voice_style` acting notes on every scene. Favor calm, measured documentary authority — zero frantic YouTuber shouting.
+9. **The AI Grid × Farzad Blueprint & YouTube Monetization ("Swap Test")**
+   - Always pick an explicit `style_blueprint` (`"ai_grid_farzad"`, `"head_to_head"`, `"deep_explainer"`, or `"post_mortem"`) so consecutive videos never feel clone-stamped.
+   - For `ai_grid_farzad`: zero-fluff cold open + open loop → strip PR hype → repeating **Setup → Tension → Payoff** proof blocks → first-principles unit economics (cost-per-outcome & real bottlenecks) → decisive **"My Honest Take"**.
+   - Populate `signature_test` (recurring trademark rubric, e.g. `"The Dollar-Per-Solved-Task Test"`), `creator_pov` (clear defensible human thesis, never bland "time will tell"), `voice_mode` (`"hybrid_intro_outro"`, `"human_only"`, or `"synthetic_disclosed"`), and `community_prompt` (a sharp question for viewers to debate in the comments).
+   - Include at least one primary-receipt scene (`evidence_pan`, `headline_zoom`, or `tweet_card` grounded in `sources[]`).
+10. **Packaging & Altered-Content Disclosure**
+    Return 3 punchy title options, `thumbnail_text` (4 words or fewer), a source-credited description, tags, and an honest `ai_disclosure_note` aligned with YouTube’s Altered/Synthetic Content checkbox.
 
 ## Locked `data` Field Contract (Exact Names)
 
-- Common fields: `eyebrow`, `headline` (required), `subline`, `stakes`, `verdict`, `caveat`
+- Root editorial fields (optional, recommended): `style_blueprint`, `voice_mode`, `signature_test`, `creator_pov`, `community_prompt`, `backdrop_theme`
+- Common scene `data` fields: `eyebrow`, `headline` (required), `subline`, `stakes`, `verdict`, `caveat`
 - `hook_slam`: `eyebrow`, `headline`, `subline`, `stakes`
 - `vs_battle`: `eyebrow`, `headline`, `verdict`, `left`, `right` (each: `{ name, subtitle, metric_label, value, max_value, unit, winner }`)
 - `big_stat`: `eyebrow`, `headline`, `stat_value`, `stat_prefix`, `stat_suffix`, `stat_decimals`, `stat_label`, `delta`, `ring_percent`, `subline`

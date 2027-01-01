@@ -224,6 +224,8 @@ function main() {
   const metaText = [
     `=== TECHPULSE STUDIO — YOUTUBE METADATA ===`,
     `Episode: ${episode.id}`,
+    `Blueprint: ${episode.style_blueprint || 'ai_grid_farzad'} | Voice Mode: ${episode.voice_mode || 'hybrid_intro_outro'}`,
+    ...(episode.signature_test ? [`Signature Segment: ${episode.signature_test}`] : []),
     `Runtime: ${fmtChapter(timings.total_duration)} (${timings.total_duration.toFixed(2)}s)`,
     ``,
     `TITLE OPTIONS:`,
@@ -237,13 +239,17 @@ function main() {
     `DESCRIPTION:`,
     episode.packaging?.description || '',
     ``,
+    ...(episode.community_prompt ? [`PINNED COMMENT QUESTION:`, episode.community_prompt, ``] : []),
+    ...(episode.creator_pov ? [`CREATOR POV / HONEST TAKE:`, episode.creator_pov, ``] : []),
     `SOURCES:`,
     ...(episode.sources || []).map((s) => `- [${s.id}] ${s.publisher}: ${s.label} — ${s.url}`),
     ``,
     `TAGS: ${(episode.packaging?.tags || []).join(', ')}`,
     ``,
-    `DISCLOSURE REMINDER:`,
+    `DISCLOSURE & MONETIZATION CHECKLIST:`,
     episode.packaging?.ai_disclosure_note || '',
+    `- Confirm YouTube "Altered/Synthetic Content" box matches your voice/visuals.`,
+    `- Replace any placeholder visuals with real receipts/screenshots where available.`,
   ].join('\n');
 
   fs.writeFileSync(path.join(outDir, 'youtube_meta.txt'), metaText, 'utf-8');

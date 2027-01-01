@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # TechPulse Studio — Simple Termux CLI (no overheating on your phone!)
-# Usage: ./bin/studio <setup|new|preview|render|pull|status> [episode_id] [aspect: 16:9|9:16|both]
+# Usage: ./bin/studio <setup|list|new|preview|render|pull|status> [episode_id] [aspect: 16:9|9:16|both]
 set -euo pipefail
 
 CMD="${1:-help}"
-EP="${2:-sample-ai-bench}"
+EP="${2:-claude-fable-52-review}"
 ASPECT="${3:-both}"
 WORKFLOW="render-episode.yml"
 
@@ -16,7 +16,15 @@ case "$CMD" in
     else
       echo "(Not running on Termux — videos will be saved in ./renders/<episode-id>/)"
     fi
-    echo "Done! Next run: ./bin/studio preview sample-ai-bench 16:9"
+    echo "Done! Next run: ./bin/studio preview claude-fable-52-review both"
+    ;;
+
+  list)
+    echo "Available episodes under episodes/:"
+    for f in episodes/*/episode.json; do
+      [ -f "$f" ] || continue
+      node -e "const fs=require('fs');const ep=JSON.parse(fs.readFileSync('$f','utf8'));console.log(' - '+ep.id+' ('+ep.format+', '+ep.scenes.length+' scenes): '+ep.title);"
+    done
     ;;
 
   new)
@@ -89,8 +97,9 @@ case "$CMD" in
 TechPulse Studio CLI (Simple Plain-English Commands)
 
   ./bin/studio setup                 Allow Termux to save MP4s to Android Downloads
+  ./bin/studio list                  List all episodes available to render
   ./bin/studio new <name>            Create a new episode folder and assets/ slot
-  ./bin/studio preview <name> [16:9|9:16|both]   Send a fast 15fps draft render
+  ./bin/studio preview <name> [16:9|9:16|both]   Send a fast 24fps draft render
   ./bin/studio render <name> [16:9|9:16|both]    Send a full 1080p cloud render
   ./bin/studio status                See if your cloud render is finished
   ./bin/studio pull <name>           Download final MP4s + metadata to Downloads

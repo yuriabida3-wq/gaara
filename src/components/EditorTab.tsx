@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from 'lucide-react';
 import {
   SCENE_TYPE_LABELS,
+  STYLE_BLUEPRINT_LABELS,
+  VOICE_MODE_LABELS,
   type BackdropTheme,
   type Episode,
   type EpisodeScene,
@@ -10,6 +12,8 @@ import {
   type SceneType,
   type SfxCue,
   type SourceItem,
+  type StyleBlueprint,
+  type VoiceMode,
 } from '../types/episode.ts';
 
 interface EditorTabProps {
@@ -239,6 +243,98 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
           </div>
         </div>
       ) : (
+        <div className="flex flex-col gap-5">
+          {/* Channel Identity & Monetization Safety Panel */}
+          <section className="rounded-xl bg-[#0a101d] border border-white/10 p-4 md:p-5 flex flex-col gap-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold text-white">
+                Channel Signature & Monetization Identity
+              </h2>
+              <span className="text-[11px] text-slate-400">
+                Keeps every upload unmistakably yours & safe against template demonetization
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Video blueprint</label>
+                <select
+                  value={episode.style_blueprint || 'ai_grid_farzad'}
+                  onChange={(e) =>
+                    onChange({ ...episode, style_blueprint: e.target.value as StyleBlueprint })
+                  }
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                >
+                  {(Object.keys(STYLE_BLUEPRINT_LABELS) as StyleBlueprint[]).map((key) => (
+                    <option key={key} value={key}>
+                      {STYLE_BLUEPRINT_LABELS[key].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Voice strategy</label>
+                <select
+                  value={episode.voice_mode || 'hybrid_intro_outro'}
+                  onChange={(e) =>
+                    onChange({ ...episode, voice_mode: e.target.value as VoiceMode })
+                  }
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                >
+                  {(Object.keys(VOICE_MODE_LABELS) as VoiceMode[]).map((key) => (
+                    <option key={key} value={key}>
+                      {VOICE_MODE_LABELS[key]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Signature recurring test</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={episode.signature_test || ''}
+                  onChange={(e) =>
+                    onChange({ ...episode, signature_test: e.target.value || undefined })
+                  }
+                  placeholder="e.g. The Dollar-Per-Solved-Task Test"
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Your Human POV / “My Honest Take” thesis
+                </label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={episode.creator_pov || ''}
+                  onChange={(e) =>
+                    onChange({ ...episode, creator_pov: e.target.value || undefined })
+                  }
+                  placeholder="Take a clear, defensible stance viewers remember..."
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Pinned comment debate question (community loop)
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={episode.community_prompt || ''}
+                  onChange={(e) =>
+                    onChange({ ...episode, community_prompt: e.target.value || undefined })
+                  }
+                  placeholder="Ask a specific question to feature top comments next video..."
+                  className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white"
+                />
+              </div>
+            </div>
+          </section>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Scene list sidebar */}
           <aside className="lg:col-span-4 rounded-xl bg-[#0a101d] border border-white/10 p-4 flex flex-col gap-2">
@@ -723,6 +819,7 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
               </div>
             </div>
           )}
+        </div>
         </div>
       )}
     </div>

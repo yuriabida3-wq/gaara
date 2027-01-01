@@ -33,8 +33,14 @@ HARD RULES:
 5. ANTI-HALLUCINATION: Extract sources from the pasted notes into sources[] with short IDs ("s1", "s2"...). Every non-bumper scene MUST cite one or more valid IDs from sources[] in source_ids. Do NOT invent numbers, dates, or quotes not supported by the notes; if a note lacks a URL, use the source domain or publisher URL only when explicitly provided, otherwise https://example.com/needs-source-url and flag it inside label.
 6. DYNAMIC BACKDROPS & B-ROLL: Set episode backdrop_theme to "auto" (or best fit from "studio", "space", "ai", "finance", "nature"). On every non-bumper scene, provide a concrete 2-4 word filmable stock query in broll_query matching what that scene literally discusses (e.g. "solar panel sunrise", "stock market board", "espresso pour kitchen", "server rack blue light") — avoid abstract words like "concept" or "innovation". Optionally set scene.backdrop_theme if that specific scene shifts setting, and media_kind ("auto", "photo", or "video").
 7. If format === "long", tag 3-5 self-contained climax scenes with export_short: true and include a punchy 2-second short_hook (<=90 chars) on each tagged scene.
-8. Add crisp voice_style acting direction on every scene for Gemini TTS voice "Fenrir".
-9. Include packaging with 3 punchy title_options, thumbnail_text (<=4 words), source-credited description, tags, and ai_disclosure_note.`;
+8. VOICE DIRECTION: Add crisp voice_style acting direction on every scene for calm, measured documentary pacing (no frantic hype shouting) compatible with Gemini TTS "Fenrir" or hybrid human recording.
+9. THE AI GRID × FARZAD BLUEPRINT & YOUTUBE MONETIZATION ("SWAP TEST"):
+   - Populate style_blueprint ("ai_grid_farzad" | "head_to_head" | "deep_explainer" | "post_mortem") to keep structural variety across uploads.
+   - Use calm, first-principles unit economics (cost-per-outcome, real bottlenecks) and hook-and-zoom-out framing (micro event → macro implications).
+   - For "ai_grid_farzad": cold open + open loop → strip PR hype → repeating Setup→Tension→Payoff proof → decisive "My Honest Take".
+   - Always populate signature_test (recurring trademark rubric, e.g. "The Dollar-Per-Solved-Task Test"), creator_pov (defensible human thesis, never bland "time will tell"), voice_mode, and community_prompt (pinned comment debate question).
+   - Include at least one primary-receipt scene (evidence_pan, headline_zoom, or tweet_card) grounded in sources[].
+10. Include packaging with 3 punchy title_options, thumbnail_text (<=4 words), source-credited description, tags, and honest ai_disclosure_note aligned with YouTube Altered/Synthetic Content disclosure.`;
 
 const EPISODE_RESPONSE_SCHEMA = {
   type: 'object',
@@ -46,6 +52,17 @@ const EPISODE_RESPONSE_SCHEMA = {
     format: { type: 'string', enum: ['short', 'long'] },
     accent: { type: 'string', enum: ['cyan', 'red', 'amber', 'violet'] },
     backdrop_theme: { type: 'string', enum: ['auto', 'studio', 'space', 'ai', 'finance', 'nature'] },
+    style_blueprint: {
+      type: 'string',
+      enum: ['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem'],
+    },
+    voice_mode: {
+      type: 'string',
+      enum: ['human_only', 'hybrid_intro_outro', 'synthetic_disclosed'],
+    },
+    signature_test: { type: 'string' },
+    creator_pov: { type: 'string' },
+    community_prompt: { type: 'string' },
     target_audience: { type: 'string' },
     open_loop: { type: 'string' },
     payoff_scene_id: { type: 'string' },
@@ -617,6 +634,17 @@ async function createApp() {
       ? req.body.accent
       : 'cyan';
     const topicHint = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
+    const styleBlueprint = ['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem'].includes(
+      req.body?.styleBlueprint
+    )
+      ? req.body.styleBlueprint
+      : 'ai_grid_farzad';
+    const voiceMode = ['human_only', 'hybrid_intro_outro', 'synthetic_disclosed'].includes(
+      req.body?.voiceMode
+    )
+      ? req.body.voiceMode
+      : 'hybrid_intro_outro';
+    const signatureTest = typeof req.body?.signatureTest === 'string' ? req.body.signatureTest.trim().slice(0, 120) : '';
 
     if (notes.length < 30) {
       return res.status(400).json({
@@ -641,6 +669,9 @@ async function createApp() {
 Target format: ${format}
 Target length: ${sceneTarget}
 Accent theme: ${accent}
+Style blueprint: ${styleBlueprint}
+Voice mode: ${voiceMode}
+${signatureTest ? `Recurring signature segment/test: ${signatureTest}` : ''}
 ${topicHint ? `Topic focus: ${topicHint}` : ''}
 
 VERIFIED RESEARCH NOTES:
@@ -660,6 +691,9 @@ ${notes}`,
       const episode = JSON.parse(rawText);
       episode.format = format;
       episode.accent = accent;
+      episode.style_blueprint = styleBlueprint;
+      episode.voice_mode = voiceMode;
+      if (signatureTest && !episode.signature_test) episode.signature_test = signatureTest;
       episode.is_demo = false;
       return res.json({ episode });
     } catch (err) {

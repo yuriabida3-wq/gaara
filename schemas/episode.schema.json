@@ -26,6 +26,17 @@
       "type": "string",
       "enum": ["auto", "studio", "space", "ai", "finance", "nature"]
     },
+    "style_blueprint": {
+      "type": "string",
+      "enum": ["ai_grid_farzad", "head_to_head", "deep_explainer", "post_mortem"]
+    },
+    "voice_mode": {
+      "type": "string",
+      "enum": ["human_only", "hybrid_intro_outro", "synthetic_disclosed"]
+    },
+    "signature_test": { "type": "string", "maxLength": 120 },
+    "creator_pov": { "type": "string", "maxLength": 500 },
+    "community_prompt": { "type": "string", "maxLength": 240 },
     "is_demo": { "type": "boolean" },
     "target_audience": { "type": "string" },
     "open_loop": { "type": "string" },

@@ -2,11 +2,15 @@ import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, PlaySquare } from 'lucide-react';
 import {
   ACCENT_PALETTES,
+  STYLE_BLUEPRINT_LABELS,
+  VOICE_MODE_LABELS,
   type AccentTheme,
   type AspectRatio,
   type Episode,
   type EpisodeFormat,
+  type StyleBlueprint,
   type ValidationReport,
+  type VoiceMode,
 } from '../types/episode.ts';
 import { formatTimestamp } from '../lib/validate.ts';
 import { CinemaStage } from './CinemaStage.tsx';
@@ -27,13 +31,14 @@ interface StudioTabProps {
   onOpenPreview: () => void;
 }
 
-const STARTER_NOTES = `Topic: SpaceX Starship Raptor 3 Thrust-to-Weight & Thermal Testing (replace with your verified notes & URLs)
-- Claim 1: Add your verified thrust / mass / chamber pressure figure with exact source URL.
-- Claim 2: Add a real comparison metric against the previous engine generation or rival vehicle.
-- Catch / caveat: Note the real engineering trade-off (cooling margins, refurbishment turnaround, or test-stand limits).
-- Evidence screenshot: Mention any launch-broadcast frame, press note, or FAA filing you want panned in evidence_pan.
+const STARTER_NOTES = `Topic: Replace with any topic (AI model review, space, finance, product test, explainer)
+- What actually happened (verified facts, dates, metrics):
+- Real-world cost / unit-economics test (your signature angle):
+- The honest catch / trade-off (what vendors downplay):
+- Your real take / stance for "My Honest Take":
+- Primary screenshot or receipt you plan to show:
 Source URLs:
-https://www.spacex.com/vehicles/starship/`;
+https://`;
 
 export const StudioTab: React.FC<StudioTabProps> = ({
   episode,
@@ -53,6 +58,15 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   const [notes, setNotes] = useState(STARTER_NOTES);
   const [topic, setTopic] = useState('');
   const [format, setFormat] = useState<EpisodeFormat>(episode.format);
+  const [styleBlueprint, setStyleBlueprint] = useState<StyleBlueprint>(
+    episode.style_blueprint || 'ai_grid_farzad'
+  );
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>(
+    episode.voice_mode || 'hybrid_intro_outro'
+  );
+  const [signatureTest, setSignatureTest] = useState<string>(
+    episode.signature_test || 'The Dollar-Per-Solved-Task Test'
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -67,7 +81,15 @@ export const StudioTab: React.FC<StudioTabProps> = ({
       const resp = await fetch('/api/generate-episode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes, format, accent, topic }),
+        body: JSON.stringify({
+          notes,
+          format,
+          accent,
+          topic,
+          styleBlueprint,
+          voiceMode,
+          signatureTest,
+        }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -147,18 +169,72 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             </div>
           </div>
 
-          <div>
-            <label htmlFor="topic-input" className="block text-xs font-medium text-slate-300 mb-1.5">
-              Topic focus (optional)
-            </label>
-            <input
-              id="topic-input"
-              type="text"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              placeholder="e.g. AI Benchmarks, Tesla FSD v14, Starship Flight"
-              className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-white/35"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="blueprint-select" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Channel Blueprint (Swap-Test Variety)
+              </label>
+              <select
+                id="blueprint-select"
+                value={styleBlueprint}
+                onChange={(e) => setStyleBlueprint(e.target.value as StyleBlueprint)}
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/35"
+              >
+                {(Object.keys(STYLE_BLUEPRINT_LABELS) as StyleBlueprint[]).map((key) => (
+                  <option key={key} value={key}>
+                    {STYLE_BLUEPRINT_LABELS[key].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="voice-mode-select" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Voice Strategy
+              </label>
+              <select
+                id="voice-mode-select"
+                value={voiceMode}
+                onChange={(e) => setVoiceMode(e.target.value as VoiceMode)}
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/35"
+              >
+                {(Object.keys(VOICE_MODE_LABELS) as VoiceMode[]).map((key) => (
+                  <option key={key} value={key}>
+                    {VOICE_MODE_LABELS[key]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="signature-test-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Signature recurring test
+              </label>
+              <input
+                id="signature-test-input"
+                type="text"
+                value={signatureTest}
+                onChange={(e) => setSignatureTest(e.target.value)}
+                placeholder="e.g. The Dollar-Per-Solved-Task Test"
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-white/35"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="topic-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Topic focus (optional)
+              </label>
+              <input
+                id="topic-input"
+                type="text"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="e.g. AI Model Review, Space, Finance"
+                className="w-full rounded-lg bg-[#050811] border border-white/12 px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-white/35"
+              />
+            </div>
           </div>
 
           <div>
@@ -283,12 +359,37 @@ export const StudioTab: React.FC<StudioTabProps> = ({
               </div>
             </div>
             <div>
-              <div className="text-slate-400">Honest Catch</div>
-              <div className="font-mono-num text-sm text-white mt-0.5">
-                {validation.stats.has_caveat_scene ? 'Included' : 'Missing'}
+              <div className="text-slate-400">Originality</div>
+              <div
+                className={`font-mono-num text-sm mt-0.5 ${
+                  validation.stats.originality_score >= 85
+                    ? 'text-emerald-300'
+                    : validation.stats.originality_score >= 55
+                    ? 'text-amber-300'
+                    : 'text-rose-300'
+                }`}
+              >
+                {validation.stats.originality_score} / 100
               </div>
             </div>
           </div>
+
+          {validation.originality_checks.length > 0 && (
+            <div className="pt-2 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5">
+              {validation.originality_checks.map((chk) => (
+                <div key={chk.id} className="flex items-start gap-1.5 text-[11px] leading-snug" title={chk.hint}>
+                  {chk.passed ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-400/90 shrink-0 mt-0.5" />
+                  )}
+                  <span className={chk.passed ? 'text-slate-200' : 'text-slate-400'}>
+                    {chk.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {(validation.errors.length > 0 || validation.warnings.length > 0) && (
             <ul className="flex flex-col gap-1.5 pt-2 border-t border-white/10 text-xs">

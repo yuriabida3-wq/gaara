@@ -1,6 +1,12 @@
 export type AccentTheme = 'cyan' | 'red' | 'amber' | 'violet';
 export type BackdropTheme = 'auto' | 'studio' | 'space' | 'ai' | 'finance' | 'nature';
 export type SceneMediaKind = 'auto' | 'photo' | 'video';
+export type StyleBlueprint =
+  | 'ai_grid_farzad'
+  | 'head_to_head'
+  | 'deep_explainer'
+  | 'post_mortem';
+export type VoiceMode = 'human_only' | 'hybrid_intro_outro' | 'synthetic_disclosed';
 export type Model3DType =
   | 'none'
   | 'starship_full'
@@ -158,6 +164,11 @@ export interface Episode {
   format: EpisodeFormat;
   accent: AccentTheme;
   backdrop_theme?: BackdropTheme;
+  style_blueprint?: StyleBlueprint;
+  voice_mode?: VoiceMode;
+  signature_test?: string;
+  creator_pov?: string;
+  community_prompt?: string;
   is_demo?: boolean;
   target_audience?: string;
   open_loop?: string;
@@ -165,6 +176,13 @@ export interface Episode {
   sources: SourceItem[];
   packaging: YouTubePackaging;
   scenes: EpisodeScene[];
+}
+
+export interface OriginalityCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  hint: string;
 }
 
 export interface ValidationIssue {
@@ -187,8 +205,35 @@ export interface ValidationReport {
     has_caveat_scene: boolean;
     hook_duration_sec: number;
     max_consecutive_same_type: number;
+    originality_score: number;
   };
+  originality_checks: OriginalityCheck[];
 }
+
+export const STYLE_BLUEPRINT_LABELS: Record<StyleBlueprint, { label: string; desc: string }> = {
+  ai_grid_farzad: {
+    label: 'AI Grid × Farzad Review',
+    desc: 'Cold open → hype strip → Setup/Tension/Payoff → unit economics → My Honest Take',
+  },
+  head_to_head: {
+    label: 'Head-to-Head Battle',
+    desc: 'Direct A vs B benchmark & real cost-per-outcome showdown with clear verdict',
+  },
+  deep_explainer: {
+    label: 'Deep Explainer',
+    desc: 'First-principles systems breakdown of how something works & real bottlenecks',
+  },
+  post_mortem: {
+    label: 'Industry Post-Mortem',
+    desc: 'Timeline reconstruction of a shift, launch, or failure + macro implications',
+  },
+};
+
+export const VOICE_MODE_LABELS: Record<VoiceMode, string> = {
+  hybrid_intro_outro: 'Hybrid (Your Hook + Verdict)',
+  human_only: 'Your Real Voiceover',
+  synthetic_disclosed: 'Disclosed Synthetic (Fenrir)',
+};
 
 export const ACCENT_PALETTES: Record<
   AccentTheme,

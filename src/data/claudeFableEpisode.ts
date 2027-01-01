@@ -8,6 +8,13 @@ export const CLAUDE_FABLE_EPISODE: Episode = {
   format: 'long',
   accent: 'violet',
   backdrop_theme: 'auto',
+  style_blueprint: 'ai_grid_farzad',
+  voice_mode: 'hybrid_intro_outro',
+  signature_test: 'The Dollar-Per-Solved-Task Test',
+  creator_pov:
+    "Don't chase leaderboard hype with one default model. Route 90% of everyday coding to Opus 5.5, Gemini 4 Carbon, or DeepSeek V4.1 Flash, and only escalate to Fable 5.2 as your 10% long-horizon architect.",
+  community_prompt:
+    'Which model is actually running your daily stack right now — and have you hit the point where Fable 5.2 justifies 3× the bill?',
   is_demo: false,
   target_audience:
     'Developers, founders, investors, and AI enthusiasts deciding whether Claude Fable 5.2 is worth upgrading to over Opus 5.5, Gemini 4 Carbon, GPT-6.2 Astra, or DeepSeek V4.1 Flash',

@@ -92,8 +92,8 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
     },
     {
       key: 'preview',
-      label: 'Cloud draft preview (15fps)',
-      cmd: `./bin/studio preview ${episode.id} 16:9`,
+      label: 'Cloud draft preview (24fps)',
+      cmd: `./bin/studio preview ${episode.id} both`,
     },
     {
       key: 'render',
@@ -224,7 +224,7 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
           <div>
             <h2 className="text-base font-semibold text-white">Termux Cloud Render Commands</h2>
             <p className="text-xs text-slate-400 mt-1">
-              Triggers <span className="font-mono-num">.github/workflows/render-episode.yml</span> (max-parallel: 6) and pulls final MP4s from GitHub Releases.
+              Triggers <span className="font-mono-num">.github/workflows/render-episode.yml</span> (max-parallel: 10, defaults to <span className="font-mono-num">claude-fable-52-review</span>) and pulls final MP4s from GitHub Releases.
             </p>
           </div>
 
@@ -275,6 +275,39 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
               Final QA-checked <span className="font-mono-num">16:9</span> MP4, <span className="font-mono-num">9:16</span> Shorts extracts, and <span className="font-mono-num">youtube_meta.txt</span> publish straight to <span className="text-white">GitHub Releases</span> (2 GiB/file limit).
             </li>
           </ol>
+        </section>
+        <section className="rounded-xl bg-[#0a101d] border border-white/10 p-5 flex flex-col gap-3">
+          <h2 className="text-base font-semibold text-white">
+            Hybrid Voice Script (Record Just Hook + Verdict)
+          </h2>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            Want maximum trust and monetization safety? Record just these two lines in your own voice (~15 seconds total) and keep the rest automated.
+          </p>
+          <div className="flex flex-col gap-2.5 text-xs">
+            <div className="rounded-lg bg-[#050811] border border-white/10 p-3">
+              <div className="text-[11px] font-mono-num text-slate-400 mb-1">
+                COLD OPEN · {episode.scenes[0]?.id}
+              </div>
+              <p className="text-slate-100 leading-relaxed">
+                “{episode.scenes[0]?.narration || ''}”
+              </p>
+            </div>
+            {episode.scenes.length > 1 && (
+              <div className="rounded-lg bg-[#050811] border border-white/10 p-3">
+                <div className="text-[11px] font-mono-num text-slate-400 mb-1">
+                  MY HONEST TAKE · {episode.scenes[episode.scenes.length - 1]?.id}
+                </div>
+                <p className="text-slate-100 leading-relaxed">
+                  “{episode.scenes[episode.scenes.length - 1]?.narration || ''}”
+                </p>
+              </div>
+            )}
+          </div>
+          {episode.community_prompt && (
+            <div className="text-xs text-slate-300 pt-1">
+              <span className="text-slate-400">Pin this comment:</span> “{episode.community_prompt}”
+            </div>
+          )}
         </section>
       </div>
     </div>

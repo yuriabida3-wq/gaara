@@ -20,6 +20,8 @@ const ALLOWED_TYPES = new Set([
 ]);
 
 const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
+const ALLOWED_BLUEPRINTS = new Set(['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem']);
+const ALLOWED_VOICE_MODES = new Set(['human_only', 'hybrid_intro_outro', 'synthetic_disclosed']);
 const ALLOWED_MODELS_3D = new Set([
   'none',
   'starship_full',
@@ -67,6 +69,16 @@ if (!['cyan', 'red', 'amber', 'violet'].includes(episode.accent)) {
 if (episode.backdrop_theme && !ALLOWED_BACKDROPS.has(episode.backdrop_theme)) {
   errors.push(
     `Invalid backdrop_theme "${episode.backdrop_theme}" (expected "auto" | "studio" | "space" | "ai" | "finance" | "nature")`
+  );
+}
+if (episode.style_blueprint && !ALLOWED_BLUEPRINTS.has(episode.style_blueprint)) {
+  errors.push(
+    `Invalid style_blueprint "${episode.style_blueprint}" (expected "ai_grid_farzad" | "head_to_head" | "deep_explainer" | "post_mortem")`
+  );
+}
+if (episode.voice_mode && !ALLOWED_VOICE_MODES.has(episode.voice_mode)) {
+  errors.push(
+    `Invalid voice_mode "${episode.voice_mode}" (expected "human_only" | "hybrid_intro_outro" | "synthetic_disclosed")`
   );
 }
 
@@ -172,9 +184,27 @@ if (thumbWords > 4) {
   warnings.push(`thumbnail_text has ${thumbWords} words (keep <= 4).`);
 }
 
+const hasReceiptScene = (episode.scenes || []).some(
+  (sc) => ['evidence_pan', 'headline_zoom', 'tweet_card'].includes(sc.type) || Boolean(sc.data?.image_url)
+);
+const hasCreatorPov = Boolean(episode.creator_pov && episode.creator_pov.trim().length >= 20);
+const hasSignature = Boolean(episode.signature_test && episode.signature_test.trim().length >= 5);
+const hasDisclosure = Boolean(episode.packaging?.ai_disclosure_note && episode.packaging.ai_disclosure_note.trim().length >= 15);
+const hasCommunityPrompt = Boolean(episode.community_prompt && episode.community_prompt.trim().length >= 10);
+const originalityPassed = [
+  typesUsed.size >= 4,
+  hasCaveat,
+  hasReceiptScene,
+  hasCreatorPov,
+  hasSignature,
+  hasDisclosure,
+  hasCommunityPrompt,
+].filter(Boolean).length;
+const originalityScore = Math.round((originalityPassed / 7) * 100);
+
 console.log(`=== Validation Summary: ${episode.id} ===`);
 console.log(
-  `Scenes: ${episode.scenes?.length || 0} | Duration: ${totalDuration.toFixed(1)}s | Variety: ${typesUsed.size}/10 | Shorts: ${shortCount} | Sources: ${sourceIds.size}`
+  `Scenes: ${episode.scenes?.length || 0} | Duration: ${totalDuration.toFixed(1)}s | Variety: ${typesUsed.size}/10 | Shorts: ${shortCount} | Sources: ${sourceIds.size} | Originality: ${originalityScore}/100`
 );
 
 for (const w of warnings) console.warn(`  [WARN]  ${w}`);

@@ -19,6 +19,8 @@ export const ALLOWED_SCENE_TYPES = new Set([
 ]);
 
 export const ALLOWED_BACKDROPS = new Set(['auto', 'studio', 'space', 'ai', 'finance', 'nature']);
+export const ALLOWED_BLUEPRINTS = new Set(['ai_grid_farzad', 'head_to_head', 'deep_explainer', 'post_mortem']);
+export const ALLOWED_VOICE_MODES = new Set(['human_only', 'hybrid_intro_outro', 'synthetic_disclosed']);
 export const ALLOWED_MODELS_3D = new Set([
   'none',
   'starship_full',
@@ -64,7 +66,9 @@ export function validateEpisode(episode: Episode): ValidationReport {
         has_caveat_scene: false,
         hook_duration_sec: 0,
         max_consecutive_same_type: 0,
+        originality_score: 0,
       },
+      originality_checks: [],
     };
   }
 
@@ -73,6 +77,20 @@ export function validateEpisode(episode: Episode): ValidationReport {
       level: 'error',
       code: 'BAD_BACKDROP_THEME',
       message: `Invalid backdrop_theme "${episode.backdrop_theme}" (expected "auto" | "studio" | "space" | "ai" | "finance" | "nature").`,
+    });
+  }
+  if (episode.style_blueprint && !ALLOWED_BLUEPRINTS.has(episode.style_blueprint)) {
+    errors.push({
+      level: 'error',
+      code: 'BAD_BLUEPRINT',
+      message: `Invalid style_blueprint "${episode.style_blueprint}".`,
+    });
+  }
+  if (episode.voice_mode && !ALLOWED_VOICE_MODES.has(episode.voice_mode)) {
+    errors.push({
+      level: 'error',
+      code: 'BAD_VOICE_MODE',
+      message: `Invalid voice_mode "${episode.voice_mode}".`,
     });
   }
 
@@ -302,6 +320,68 @@ export function validateEpisode(episode: Episode): ValidationReport {
     });
   }
 
+  const hasReceipt = scenes.some(
+    (sc) => ['evidence_pan', 'headline_zoom', 'tweet_card'].includes(sc.type) || Boolean(sc.data?.image_url)
+  );
+  const hasRealUpload = scenes.some((sc) => Boolean(sc.data?.image_url));
+  const hasCreatorPov = Boolean(episode.creator_pov && episode.creator_pov.trim().length >= 20);
+  const hasSignature = Boolean(episode.signature_test && episode.signature_test.trim().length >= 5);
+  const hasDisclosure = Boolean(
+    episode.packaging?.ai_disclosure_note && episode.packaging.ai_disclosure_note.trim().length >= 15
+  );
+  const hasCommunityPrompt = Boolean(
+    episode.community_prompt && episode.community_prompt.trim().length >= 10
+  );
+
+  const originalityChecks = [
+    {
+      id: 'swap_test',
+      label: 'Swap-Test Layout Variety',
+      passed: uniqueTypes.size >= 4 && maxConsecutive <= 1,
+      hint: 'Use 4+ distinct scene types with zero back-to-back repeats.',
+    },
+    {
+      id: 'honest_catch',
+      label: 'Honest Trade-Off / Catch',
+      passed: hasCaveat,
+      hint: 'Include a data.caveat explaining limits, bills, or failure modes.',
+    },
+    {
+      id: 'receipts',
+      label: 'Primary Source Receipt',
+      passed: hasReceipt,
+      hint: hasRealUpload
+        ? 'Includes custom uploaded/linked evidence screenshot.'
+        : 'Add a screenshot URL into evidence_pan to boost authenticity even further.',
+    },
+    {
+      id: 'creator_pov',
+      label: 'Human POV Thesis',
+      passed: hasCreatorPov,
+      hint: 'Add your clear stance in creator_pov for "My Honest Take".',
+    },
+    {
+      id: 'signature_test',
+      label: 'Signature Channel Segment',
+      passed: hasSignature,
+      hint: 'Name a recurring test like "The Dollar-Per-Solved-Task Test".',
+    },
+    {
+      id: 'community',
+      label: 'Pinned Comment Loop',
+      passed: hasCommunityPrompt,
+      hint: 'Add a debate prompt to pin & spotlight next episode.',
+    },
+    {
+      id: 'disclosure',
+      label: 'Altered-Content Disclosure',
+      passed: hasDisclosure,
+      hint: 'Check YouTube’s Altered/Synthetic Content box when using synthetic media.',
+    },
+  ];
+  const passedCount = originalityChecks.filter((c) => c.passed).length;
+  const originalityScore = Math.round((passedCount / originalityChecks.length) * 100);
+
   return {
     valid: errors.length === 0,
     errors,
@@ -315,7 +395,9 @@ export function validateEpisode(episode: Episode): ValidationReport {
       has_caveat_scene: hasCaveat,
       hook_duration_sec: hookDuration,
       max_consecutive_same_type: maxConsecutive,
+      originality_score: originalityScore,
     },
+    originality_checks: originalityChecks,
   };
 }
 
@@ -355,8 +437,9 @@ export function generateYouTubeMeta(episode: Episode): string {
   return [
     `=== TECHPULSE STUDIO — YOUTUBE PACKAGING ===`,
     `Episode ID: ${episode.id}`,
-    `Format: ${episode.format.toUpperCase()} | Accent: ${episode.accent}`,
+    `Format: ${episode.format.toUpperCase()} | Accent: ${episode.accent}${episode.style_blueprint ? ` | Blueprint: ${episode.style_blueprint}` : ''}${episode.voice_mode ? ` | Voice: ${episode.voice_mode}` : ''}`,
     `Estimated Runtime: ${formatTimestamp(cursor)} (${cursor.toFixed(1)}s)`,
+    episode.signature_test ? `Signature Segment: ${episode.signature_test}` : '',
     episode.is_demo ? `NOTE: DEMO SAMPLE DATA — replace with verified sources before publishing.` : '',
     ``,
     `--- TITLE OPTIONS ---`,
@@ -371,6 +454,12 @@ export function generateYouTubeMeta(episode: Episode): string {
     `--- DESCRIPTION ---`,
     episode.packaging.description,
     ``,
+    ...(episode.community_prompt
+      ? [`--- PINNED COMMENT QUESTION ---`, episode.community_prompt, ``]
+      : []),
+    ...(episode.creator_pov
+      ? [`--- YOUR HUMAN POV / HONEST TAKE ---`, episode.creator_pov, ``]
+      : []),
     `--- SOURCES & EVIDENCE ---`,
     sourcesBlock,
     ``,
@@ -380,8 +469,13 @@ export function generateYouTubeMeta(episode: Episode): string {
     `--- TAGS ---`,
     episode.packaging.tags.join(', '),
     ``,
-    `--- DISCLOSURE REMINDER ---`,
+    `--- YOUTUBE MONETIZATION & DISCLOSURE CHECKLIST ---`,
     episode.packaging.ai_disclosure_note,
+    episode.voice_mode === 'human_only'
+      ? `Voice mode: Human voiceover (disclose only realistic synthetic visuals if added).`
+      : episode.voice_mode === 'hybrid_intro_outro'
+      ? `Voice mode: Hybrid (record cold open + closing verdict yourself, disclose synthetic middle narration).`
+      : `Voice mode: Synthetic narration — check YouTube's Altered/Synthetic Content box on upload.`,
   ]
     .filter((line) => line !== undefined)
     .join('\n');
@@ -393,10 +487,15 @@ export function generateBriefMarkdown(episode: Episode): string {
     ``,
     `- **Episode ID:** \`${episode.id}\``,
     `- **Format:** \`${episode.format}\``,
+    `- **Blueprint:** \`${episode.style_blueprint || 'ai_grid_farzad'}\``,
+    `- **Voice Mode:** \`${episode.voice_mode || 'hybrid_intro_outro'}\``,
+    episode.signature_test ? `- **Signature Segment:** ${episode.signature_test}` : '',
     `- **Accent Theme:** \`${episode.accent}\``,
     `- **Topic:** ${episode.topic}`,
     `- **Open Loop:** ${episode.open_loop || 'Not specified'}`,
     `- **Payoff Scene:** \`${episode.payoff_scene_id || 'Not specified'}\``,
+    episode.creator_pov ? `- **Creator POV:** ${episode.creator_pov}` : '',
+    episode.community_prompt ? `- **Pinned Comment Prompt:** ${episode.community_prompt}` : '',
     ``,
     `## Verified Sources`,
     ...episode.sources.map(
@@ -414,5 +513,7 @@ export function generateBriefMarkdown(episode: Episode): string {
           s.data.caveat ? `- **Caveat / Catch:** ${s.data.caveat}\n` : ''
         }`
     ),
-  ].join('\n');
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
 }
