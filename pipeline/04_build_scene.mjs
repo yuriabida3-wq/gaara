@@ -997,6 +997,18 @@ function main() {
         if (modelCanvas && model3dType && window.TechPulseModels3D) {
           window.TechPulseModels3D.render(modelCanvas, model3dType, clamped, duration, accentHex);
         }
+        document.querySelectorAll('video').forEach(function (v) {
+          try {
+            if (!v.paused) v.pause();
+            var vd = v.duration;
+            if (vd && Number.isFinite(vd) && vd > 0.1) {
+              var targetT = clamped % vd;
+              if (Math.abs((v.currentTime || 0) - targetT) > 0.025) {
+                v.currentTime = targetT;
+              }
+            }
+          } catch (e) {}
+        });
         renderCaptions(clamped);
       }
 
