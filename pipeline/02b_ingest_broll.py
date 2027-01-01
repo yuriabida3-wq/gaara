@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+successfully downloaded text file (SHA: ed3308d94213580d7c1eb1936a65bad6cfea6c13)#!/usr/bin/env python3
 """
 TechPulse Studio — Pipeline 02b: Smart Real-Footage Ingester & Transformative Slicer
 -----------------------------------------------------------------------------------
@@ -394,7 +394,7 @@ Return ONLY a JSON object mapping scene_id -> {{
 }}"""
 
             raw = ""
-            for edl_model in ("gemini-2.5-flash", "gemini-2.5-pro"):
+            for edl_model in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
                 try:
                     resp = client.models.generate_content(
                         model=edl_model,
