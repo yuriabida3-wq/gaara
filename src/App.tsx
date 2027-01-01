@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import { SAMPLE_EPISODE } from './data/sampleEpisode.ts';
 import { HELIUM_VS_OPUS_EPISODE } from './data/heliumVsOpusEpisode.ts';
 import { STARSHIP_EPISODE } from './data/starshipEpisode.ts';
+import { CLAUDE_FABLE_EPISODE } from './data/claudeFableEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, Episode } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -26,7 +27,7 @@ function loadInitialEpisode(): Episode {
   } catch {
     // Ignore storage errors
   }
-  return STARSHIP_EPISODE;
+  return CLAUDE_FABLE_EPISODE;
 }
 
 export default function App() {
@@ -160,6 +161,10 @@ export default function App() {
             onLoadStarship={() => {
               setEpisode(STARSHIP_EPISODE);
               setAspect('9:16');
+            }}
+            onLoadFable={() => {
+              setEpisode(CLAUDE_FABLE_EPISODE);
+              setAspect('16:9');
             }}
             onOpenPreview={() => setTab('preview')}
           />

@@ -23,6 +23,7 @@ interface StudioTabProps {
   onResetSample: () => void;
   onLoadHelium: () => void;
   onLoadStarship: () => void;
+  onLoadFable: () => void;
   onOpenPreview: () => void;
 }
 
@@ -46,6 +47,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onResetSample,
   onLoadHelium,
   onLoadStarship,
+  onLoadFable,
   onOpenPreview,
 }) => {
   const [notes, setNotes] = useState(STARTER_NOTES);
@@ -202,6 +204,13 @@ export const StudioTab: React.FC<StudioTabProps> = ({
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
               {loading ? 'Generating...' : 'Generate Episode'}
+            </button>
+            <button
+              type="button"
+              onClick={onLoadFable}
+              className="px-4 py-2.5 rounded-lg text-sm font-medium text-violet-200 border border-violet-400/40 bg-violet-500/12 hover:bg-violet-500/20 transition-colors whitespace-nowrap"
+            >
+              Fable 5.2 Review (16:9)
             </button>
             <button
               type="button"
