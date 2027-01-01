@@ -454,7 +454,7 @@ async function searchWikimediaVideos(query, limit) {
   const url =
     `https://commons.wikimedia.org/w/api.php?action=query&format=json` +
     `&generator=search&gsrnamespace=6&gsrlimit=${fetchCount}` +
-    `&gsrsearch=${encodeURIComponent(`${query} filetype:video`)}` +
+    `&gsrsearch=${encodeURIComponent(`${query} filetype:VIDEO`)}` +
     `&prop=imageinfo&iiprop=url|mime|size|extmetadata`;
   const data = await fetchJson(url);
   const pages = Object.values(data?.query?.pages || {});

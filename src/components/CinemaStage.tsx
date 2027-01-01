@@ -21,6 +21,7 @@ import { MODEL_3D_META, render3DModel } from '../lib/models3d.ts';
 import { buildCaptionChunks, getActiveCaptionState } from '../lib/captions.ts';
 import { formatTimestamp, sanitizeUrl } from '../lib/validate.ts';
 import { resolveSceneBackdrop } from '../lib/contrast.ts';
+import { parseApiResponse, resolveBrollBrowser, type BrollResultItem } from '../lib/apiClient.ts';
 import { SceneRenderer } from './SceneRenderer.tsx';
 
 interface CinemaStageProps {
@@ -283,9 +284,17 @@ export const CinemaStage: React.FC<CinemaStageProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ episode, aspect }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Could not load B-roll');
-      setBrollMap(data?.scenes || {});
+      const parsed = await parseApiResponse<{ scenes?: Record<string, BrollResultItem> }>(resp);
+      if (parsed.ok && parsed.data?.scenes) {
+        setBrollMap(parsed.data.scenes);
+        setBrollVisible(true);
+        return;
+      }
+      if (!parsed.isStaticHtml && !parsed.ok) {
+        throw new Error(parsed.error || 'Could not load B-roll');
+      }
+      const fallbackMap = await resolveBrollBrowser(episode, aspect);
+      setBrollMap(fallbackMap);
       setBrollVisible(true);
     } catch (err) {
       setBrollError((err as Error).message);

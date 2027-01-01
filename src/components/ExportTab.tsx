@@ -17,6 +17,7 @@ import {
   generateBriefMarkdown,
   generateYouTubeMeta,
 } from '../lib/validate.ts';
+import { parseApiResponse } from '../lib/apiClient.ts';
 
 interface ExportTabProps {
   episode: Episode;
@@ -56,9 +57,17 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ episode }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Could not save episode');
-      setSaveMsg(`Saved to ${data.path}`);
+      const parsed = await parseApiResponse<{ path?: string }>(resp);
+      if (parsed.isStaticHtml) {
+        setSaveMsg(
+          'Static GitHub Pages cannot save directly to your repo — tap "episode.json" below and upload it to episodes/' +
+            episode.id +
+            '/ on GitHub.'
+        );
+        return;
+      }
+      if (!parsed.ok) throw new Error(parsed.error || 'Could not save episode');
+      setSaveMsg(`Saved to ${parsed.data?.path}`);
     } catch (err) {
       setSaveMsg(`Error: ${(err as Error).message}`);
     } finally {
@@ -95,11 +104,18 @@ export const ExportTab: React.FC<ExportTabProps> = ({ episode, accent }) => {
           voice: auditionVoice,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setAuditionError(data?.error || 'Voice audition failed.');
+      const parsed = await parseApiResponse<{ audioBase64?: string; mimeType?: string; voice?: string; model?: string }>(resp);
+      if (parsed.isStaticHtml) {
+        setAuditionError(
+          'Live voice audition needs the Node server. GitHub Actions automatically generates full Charon / edge-tts narration when you run Render TechPulse Episode.'
+        );
         return;
       }
+      if (!parsed.ok) {
+        setAuditionError(parsed.error || 'Voice audition failed.');
+        return;
+      }
+      const data = parsed.data;
       if (data?.audioBase64) {
         setAudioSrc(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
         setAuditionMeta(`${data.voice || auditionVoice} via ${data.model || 'gemini-3.8-flash-tts'}`);

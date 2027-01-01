@@ -11,6 +11,7 @@ import { StudioTab } from './components/StudioTab.tsx';
 import { CinemaStage } from './components/CinemaStage.tsx';
 import { EditorTab } from './components/EditorTab.tsx';
 import { ExportTab } from './components/ExportTab.tsx';
+import { parseApiResponse } from './lib/apiClient.ts';
 
 type TabKey = 'studio' | 'preview' | 'editor' | 'export';
 
@@ -73,8 +74,8 @@ export default function App() {
 
   useEffect(() => {
     fetch('/api/health')
-      .then((r) => r.json())
-      .then((d) => setGeminiConfigured(Boolean(d?.geminiConfigured)))
+      .then((r) => parseApiResponse<{ geminiConfigured?: boolean }>(r))
+      .then((p) => setGeminiConfigured(p.ok ? Boolean(p.data?.geminiConfigured) : null))
       .catch(() => setGeminiConfigured(null));
   }, []);
 

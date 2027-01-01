@@ -556,16 +556,27 @@ def main() -> None:
 
         src_path: Path | None = None
         if raw_file.startswith(("http://", "https://")):
-            parsed = urlparse(raw_file)
+            normalized_url = raw_file
+            gd_match = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)", raw_file)
+            if gd_match:
+                normalized_url = f"https://drive.usercontent.google.com/download?id={gd_match.group(1)}&export=download&confirm=t"
+            elif "dropbox.com/" in raw_file:
+                clean_db = re.sub(r"([?&])dl=0\b", "", raw_file).rstrip("?&")
+                normalized_url = clean_db + ("&dl=1" if "?" in clean_db else "?dl=1")
+
+            parsed = urlparse(normalized_url)
             if parsed.scheme == "https" and parsed.netloc:
-                url_hash = hashlib.sha1(raw_file.encode("utf-8")).hexdigest()[:16]
+                url_hash = hashlib.sha1(normalized_url.encode("utf-8")).hexdigest()[:16]
                 remote_cached = cache_dir / f"remote_{url_hash}.mp4"
                 if remote_cached.exists() and remote_cached.stat().st_size > 16384:
                     src_path = remote_cached
                 else:
                     try:
-                        req = Request(raw_file, headers={"User-Agent": "TechPulseStudio/5.0"})
+                        req = Request(normalized_url, headers={"User-Agent": "TechPulseStudio/5.0"})
                         with urlopen(req, timeout=30) as resp:
+                            ctype = (resp.headers.get("Content-Type") or "").lower()
+                            if "text/html" in ctype:
+                                raise ValueError(f"Link returned HTML ({ctype}) instead of video — check sharing permissions")
                             total = 0
                             tmp_remote = remote_cached.with_suffix(".part")
                             with tmp_remote.open("wb") as wf:

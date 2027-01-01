@@ -652,7 +652,7 @@ async function createApp() {
         );
       }
 
-      if (BROLL_SPACE_RE.test(qStr) || /\brobot|mars|rover|iss|launch|rocket|starship|nasa\b/i.test(qStr)) {
+      if (BROLL_SPACE_RE.test(qStr) || /\b(robot|humanoid|robotics|mars|rover|iss|launch|rocket|starship|nasa|drone|space)\b/i.test(qStr)) {
         tasks.push(
           fetchBrollJson(
             `https://images-api.nasa.gov/search?q=${encodeURIComponent(qStr)}&media_type=video&page_size=4`
@@ -661,7 +661,7 @@ async function createApp() {
               href?: string;
               data?: Array<{ title?: string; center?: string }>;
               links?: Array<{ rel?: string; href?: string }>;
-            }>).slice(0, 3);
+            }>).slice(0, 4);
             const resolved = await Promise.allSettled(
               items.map(async (item) => {
                 const meta = item.data?.[0] || {};
@@ -698,13 +698,13 @@ async function createApp() {
       tasks.push(
         fetchBrollJson(
           `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8` +
-            `&gsrsearch=${encodeURIComponent(`${qStr} filetype:video`)}&prop=imageinfo&iiprop=url|mime|size`
+            `&gsrsearch=${encodeURIComponent(`${qStr} filetype:VIDEO`)}&prop=imageinfo&iiprop=url|mime|size`
         ).then((d) => {
           const pages = Object.values((d?.query?.pages || {}) as Record<string, { title?: string; imageinfo?: Array<Record<string, unknown>> }>);
           return pages
             .map((p) => {
               const info = p.imageinfo?.[0] || {};
-              const u = String(info.url || '');
+              const u = String(info.url || '').replace(/^http:\/\//i, 'https://');
               return {
                 url: u,
                 thumbnail: '',
@@ -727,12 +727,28 @@ async function createApp() {
       return found;
     };
 
-    let clips = await runVideoSearch(query);
-    if (clips.length === 0) {
-      const single = extractBrollKeywords(query, 1) || query.split(/\s+/)[0];
-      if (single && single.toLowerCase() !== query.toLowerCase()) {
-        clips = await runVideoSearch(single);
+    const words = extractBrollKeywords(query, 4)
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !['dark', 'light', 'real', 'video', 'clip', 'clips'].includes(w));
+    const queriesToTry = Array.from(
+      new Set([
+        query,
+        ...(words.length >= 2 ? [words.slice(0, 2).join(' ')] : []),
+        ...words,
+      ])
+    ).slice(0, 4);
+
+    const seenUrls = new Set<string>();
+    const clips: VideoHit[] = [];
+    for (const qCandidate of queriesToTry) {
+      const hits = await runVideoSearch(qCandidate);
+      for (const h of hits) {
+        if (!seenUrls.has(h.url)) {
+          seenUrls.add(h.url);
+          clips.push(h);
+        }
       }
+      if (clips.length >= 6) break;
     }
     return res.json({ query, clips: clips.slice(0, 12) });
   });

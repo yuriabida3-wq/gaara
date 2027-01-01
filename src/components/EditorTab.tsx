@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
   SCENE_TYPE_LABELS,
   STYLE_BLUEPRINT_LABELS,
@@ -18,6 +18,7 @@ import {
   type StyleBlueprint,
   type VoiceMode,
 } from '../types/episode.ts';
+import { parseApiResponse, searchFreeClipsBrowser, type VideoHit } from '../lib/apiClient.ts';
 
 interface EditorTabProps {
   episode: Episode;
@@ -50,9 +51,7 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
   const [jsonErr, setJsonErr] = useState<string | null>(null);
   const [clipQuery, setClipQuery] = useState('');
   const [clipSearching, setClipSearching] = useState(false);
-  const [clipResults, setClipResults] = useState<
-    Array<{ url: string; thumbnail: string; source: string; author: string; title: string; duration: number; license: string }>
-  >([]);
+  const [clipResults, setClipResults] = useState<VideoHit[]>([]);
   const [clipSearchErr, setClipSearchErr] = useState<string | null>(null);
 
   const handleClipSearch = async () => {
@@ -66,9 +65,20 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: q }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || 'Search failed');
-      setClipResults(Array.isArray(data?.clips) ? data.clips : []);
+      const parsed = await parseApiResponse<{ clips?: VideoHit[] }>(resp);
+      if (parsed.ok && Array.isArray(parsed.data?.clips) && parsed.data.clips.length > 0) {
+        setClipResults(parsed.data.clips);
+        return;
+      }
+      if (!parsed.isStaticHtml && !parsed.ok) {
+        throw new Error(parsed.error || 'Search failed');
+      }
+      // Static GitHub Pages or empty backend hit -> direct CORS-enabled Wikimedia + NASA video search
+      const browserHits = await searchFreeClipsBrowser(q);
+      setClipResults(browserHits);
+      if (browserHits.length === 0) {
+        setClipSearchErr('No free clips matched that phrase — try a simpler keyword (e.g. "robot", "factory", "rocket").');
+      }
     } catch (err) {
       setClipSearchErr((err as Error).message);
     } finally {
@@ -81,6 +91,7 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
 
   const [clipUploading, setClipUploading] = useState(false);
   const [clipUploadStatus, setClipUploadStatus] = useState<string | null>(null);
+  const [isStaticUpload, setIsStaticUpload] = useState(false);
   const [workspaceClips, setWorkspaceClips] = useState<
     Array<{ name: string; previewUrl: string; sizeBytes: number }>
   >([]);
@@ -88,9 +99,9 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
   useEffect(() => {
     if (!episode.id) return;
     fetch(`/api/episodes/${encodeURIComponent(episode.id)}/footage`)
-      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((r) => parseApiResponse<{ files?: Array<{ name: string; previewUrl: string; sizeBytes: number }> }>(r))
       .then((d) => {
-        if (Array.isArray(d?.files)) setWorkspaceClips(d.files);
+        if (d.ok && Array.isArray(d.data?.files)) setWorkspaceClips(d.data.files);
       })
       .catch(() => {});
   }, [episode.id]);
@@ -98,8 +109,9 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
   const handleVideoFileUpload = async (file: File | undefined) => {
     if (!file || !active) return;
     setClipUploadStatus(null);
+    setIsStaticUpload(false);
     if (file.size > 58 * 1024 * 1024) {
-      setClipUploadStatus('Error: Clip must be under 58 MB (trim short press clips first).');
+      setClipUploadStatus('Error: Clip must be under 58 MB here. For >25 MB clips, paste a Drive/Dropbox link in Render TechPulse Episode -> video_urls.');
       return;
     }
     setClipUploading(true);
@@ -112,15 +124,39 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
           body: file,
         }
       );
-      const data = await resp.json();
-      if (!resp.ok || !data?.previewUrl) {
-        throw new Error(data?.error || 'Upload failed');
+      const parsed = await parseApiResponse<{
+        previewUrl?: string;
+        filename?: string;
+        repoPath?: string;
+        sizeBytes?: number;
+      }>(resp);
+
+      if (parsed.isStaticHtml) {
+        const blobUrl = URL.createObjectURL(file);
+        updateScene(safeIdx, {
+          footage_clip: {
+            ...(active.footage_clip as FootageClip),
+            source_file: blobUrl,
+            source_label: file.name.replace(/\.[^.]+$/, ''),
+          },
+        });
+        setIsStaticUpload(true);
+        setClipUploadStatus(
+          `Loaded "${file.name}" for browser preview. GitHub Pages cannot write files into your repo — upload <=25 MB MP4s directly to GitHub below or paste a Google Drive / Dropbox link in Render TechPulse Episode.`
+        );
+        return;
       }
+
+      if (!parsed.ok || !parsed.data?.previewUrl) {
+        throw new Error(parsed.error || 'Upload failed');
+      }
+
+      const data = parsed.data;
       const nextScene: EpisodeScene = {
         ...active,
         footage_clip: {
           ...(active.footage_clip as FootageClip),
-          source_file: data.previewUrl,
+          source_file: data.previewUrl!,
           source_label:
             active.footage_clip?.source_label && !/calibration/i.test(active.footage_clip.source_label)
               ? active.footage_clip.source_label
@@ -134,8 +170,8 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
       };
       onChange(nextEp);
       setWorkspaceClips((prev) => [
-        { name: data.filename, previewUrl: data.previewUrl, sizeBytes: data.sizeBytes },
-        ...prev.filter((x) => x.name !== data.filename),
+        { name: data.filename || file.name, previewUrl: data.previewUrl!, sizeBytes: data.sizeBytes || file.size },
+        ...prev.filter((x) => x.name !== (data.filename || file.name)),
       ]);
       fetch('/api/episodes/save', {
         method: 'POST',
@@ -907,13 +943,37 @@ export const EditorTab: React.FC<EditorTabProps> = ({ episode, onChange }) => {
                             </label>
                           </div>
                           {clipUploadStatus && (
-                            <p
-                              className={`text-[11px] mt-1 font-mono-num ${
-                                clipUploadStatus.startsWith('Error:') ? 'text-rose-300' : 'text-emerald-300'
-                              }`}
-                            >
-                              {clipUploadStatus}
-                            </p>
+                            <div className="mt-1.5 flex flex-col gap-1.5">
+                              <p
+                                className={`text-[11px] font-mono-num ${
+                                  clipUploadStatus.startsWith('Error:') ? 'text-rose-300' : 'text-emerald-300'
+                                }`}
+                              >
+                                {clipUploadStatus}
+                              </p>
+                              {isStaticUpload && (
+                                <div className="flex flex-wrap gap-2">
+                                  <a
+                                    href={`https://github.com/yuriabida3-wq/gaara/upload/main/episodes/${encodeURIComponent(episode.id)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] text-white inline-flex items-center gap-1"
+                                  >
+                                    Upload ≤25MB MP4 to GitHub
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                  <a
+                                    href="https://github.com/yuriabida3-wq/gaara/actions/workflows/render-episode.yml"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] text-emerald-200 inline-flex items-center gap-1"
+                                  >
+                                    Or paste &gt;25MB link in Render Workflow
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                </div>
+                              )}
+                            </div>
                           )}
                           {workspaceClips.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">

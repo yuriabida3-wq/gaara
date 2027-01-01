@@ -13,6 +13,7 @@ import {
   type VoiceMode,
 } from '../types/episode.ts';
 import { formatTimestamp } from '../lib/validate.ts';
+import { parseApiResponse } from '../lib/apiClient.ts';
 import { CinemaStage } from './CinemaStage.tsx';
 
 interface StudioTabProps {
@@ -93,14 +94,20 @@ export const StudioTab: React.FC<StudioTabProps> = ({
           signatureTest,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setError(data?.error || 'Generation failed.');
+      const parsed = await parseApiResponse<{ episode?: Episode }>(resp);
+      if (parsed.isStaticHtml) {
+        setError(
+          'Script generation runs on GitHub Actions when using the static GitHub Pages dashboard — open Actions -> Create New Episode (No AI Studio Needed) to generate & save an episode directly to your repo.'
+        );
         return;
       }
-      if (data?.episode) {
-        onEpisodeGenerated(data.episode as Episode);
-        setStatusMsg(`Generated "${data.episode.title}" with ${data.episode.scenes?.length || 0} scenes.`);
+      if (!parsed.ok) {
+        setError(parsed.error || 'Generation failed.');
+        return;
+      }
+      if (parsed.data?.episode) {
+        onEpisodeGenerated(parsed.data.episode);
+        setStatusMsg(`Generated "${parsed.data.episode.title}" with ${parsed.data.episode.scenes?.length || 0} scenes.`);
       }
     } catch (err) {
       setError((err as Error).message || 'Network error while contacting server.');
