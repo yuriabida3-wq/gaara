@@ -65,6 +65,7 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       scenes: ${{ steps.plan.outputs.scenes }}
       aspects: ${{ steps.plan.outputs.aspects }}
@@ -100,7 +101,7 @@ jobs:
 
       - name: Install Python TTS stack (google-genai + edge-tts>=7.4.3 + gTTS + optional faster-whisper)
         run: |
-          pip install --upgrade google-genai "edge-tts>=7.4.3" gTTS
+          pip install --upgrade certifi aiohttp google-genai "edge-tts>=7.4.3" gTTS
           if [ "${{ inputs.enable_whisper }}" = "true" ]; then
             pip install --upgrade faster-whisper
           fi
@@ -201,19 +202,21 @@ jobs:
           if-no-files-found: error
 
       - name: Generate continuous voice master + exact word timings + procedural SFX
+        timeout-minutes: 6
         env:
+          PYTHONUNBUFFERED: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
           GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Charon' }}
           ENABLE_WHISPER: ${{ inputs.enable_whisper && '1' || '0' }}
         run: |
-          python3 pipeline/02_audio.py \
+          timeout --kill-after=10 240 python3 -u pipeline/02_audio.py \
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --out "out/audio" \
             --cache ".cache/tts"
-          python3 -c 'import json; d=json.load(open("out/audio/timings.json")); print("[audio-summary]", {"duration": d.get("total_duration"), "providers": d.get("providers_used"), "fallback_reason": d.get("fallback_reason")})'
-          pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
-          python3 pipeline/02d_mix_foley_bgm.py \
+          python3 -u -c 'import json; d=json.load(open("out/audio/timings.json")); print("[audio-summary]", {"duration": d.get("total_duration"), "providers": d.get("providers_used"), "fallback_reason": d.get("fallback_reason")})'
+          timeout --kill-after=5 60 pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
+          timeout --kill-after=5 90 python3 -u pipeline/02d_mix_foley_bgm.py \
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --voice "out/audio/voice_master.wav" \
             --out "out/audio/master_foley.wav" \
@@ -251,6 +254,7 @@ jobs:
   render_scenes:
     needs: prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -370,6 +374,7 @@ jobs:
   stitch_and_release:
     needs: [prepare, render_scenes]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 

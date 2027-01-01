@@ -32,14 +32,20 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-AUDIO_PIPELINE_REV = "v5-resilient-tts"
-GEMINI_HTTP_TIMEOUT = 32
+AUDIO_PIPELINE_REV = "v6-nohang-tts"
+GEMINI_HTTP_TIMEOUT = 24
+GEMINI_CALL_HARD_TIMEOUT = 32.0
+EDGE_CALL_TIMEOUT_SEC = 14.0
+EDGE_TOTAL_BUDGET_SEC = 28.0
+GTTS_CALL_TIMEOUT_SEC = 18.0
+SUBPROCESS_TIMEOUT_SEC = 45.0
 GEMINI_INTER_SCENE_PAUSE_SEC = 0.75
 
 HUMAN_BASE_STYLE = (
@@ -57,8 +63,43 @@ EDGE_VOICES = (
 )
 
 
-def run(cmd, check=True):
-    return subprocess.run(cmd, check=check, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def _log(msg: str, stderr: bool = False) -> None:
+    print(msg, file=sys.stderr if stderr else sys.stdout, flush=True)
+
+
+def _run_with_timeout(fn, timeout_sec: float, label: str):
+    """Run a blocking callable in a daemon thread so stalled sockets/SDKs can never hang CI."""
+    box: dict = {"done": False, "value": None, "error": None}
+
+    def _target():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:
+            box["error"] = exc
+        finally:
+            box["done"] = True
+
+    t = threading.Thread(target=_target, daemon=True)
+    t.start()
+    t.join(timeout=timeout_sec)
+    if not box["done"]:
+        raise TimeoutError(f"{label} timed out after {timeout_sec:.0f}s")
+    if box["error"] is not None:
+        raise box["error"]
+    return box["value"]
+
+
+def run(cmd, check=True, timeout: float = SUBPROCESS_TIMEOUT_SEC):
+    if cmd and os.path.basename(str(cmd[0])) == "ffmpeg" and "-nostdin" not in cmd:
+        cmd = [cmd[0], "-nostdin", *cmd[1:]]
+    return subprocess.run(
+        cmd,
+        check=check,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -74,7 +115,9 @@ def ffprobe_duration(path: Path) -> float:
             str(path),
         ],
         text=True,
+        stdin=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        timeout=15.0,
     ).strip()
     return float(out)
 
@@ -317,20 +360,39 @@ def _synth_gemini_attempts(
     v1beta_client = None
     default_client = None
     if genai is not None and types is not None:
-        try:
-            v1beta_client = genai.Client(
-                api_key=api_key,
-                http_options=types.HttpOptions(
-                    api_version="v1beta",
-                    headers={"User-Agent": "aistudio-build"},
-                ),
-            )
-        except Exception:
-            v1beta_client = None
-        try:
-            default_client = genai.Client(api_key=api_key)
-        except Exception:
-            default_client = None
+        http_retry_cls = getattr(types, "HttpRetryOptions", None)
+        retry_opts = http_retry_cls(attempts=1) if http_retry_cls is not None else None
+        http_opts_cls = getattr(types, "HttpOptions", None)
+        if http_opts_cls is not None:
+            try:
+                v1beta_kwargs = {
+                    "api_version": "v1beta",
+                    "headers": {"User-Agent": "aistudio-build"},
+                    "timeout": int(GEMINI_HTTP_TIMEOUT * 1000),
+                }
+                if retry_opts is not None:
+                    v1beta_kwargs["retry_options"] = retry_opts
+                v1beta_client = genai.Client(
+                    api_key=api_key,
+                    http_options=http_opts_cls(**v1beta_kwargs),
+                )
+            except Exception:
+                v1beta_client = None
+            try:
+                def_kwargs = {"timeout": int(GEMINI_HTTP_TIMEOUT * 1000)}
+                if retry_opts is not None:
+                    def_kwargs["retry_options"] = retry_opts
+                default_client = genai.Client(
+                    api_key=api_key,
+                    http_options=http_opts_cls(**def_kwargs),
+                )
+            except Exception:
+                default_client = None
+        if default_client is None:
+            try:
+                default_client = genai.Client(api_key=api_key)
+            except Exception:
+                default_client = None
 
     last_error = "all Gemini models failed"
 
@@ -364,20 +426,12 @@ def _synth_gemini_attempts(
                         "generation_config": {"speech_config": [{"language": "en-US", "voice": voice}]},
                         "store": False,
                     }
-                    if v1beta_client is not None and hasattr(v1beta_client, "interactions"):
-                        try:
-                            inter = v1beta_client.interactions.create(**payload)
-                            audio = getattr(inter, "output_audio", None)
-                            if audio and getattr(audio, "data", None):
-                                d = audio.data
-                                raw_audio = d if isinstance(d, (bytes, bytearray)) else base64.b64decode(d)
-                        except Exception as sdk_exc:
-                            if _is_rate_limit(None, str(sdk_exc)) or _is_permanent_model_error(None, str(sdk_exc)):
-                                raise
-                            print(f"[audio] SDK interactions fallback to REST ({cand_model}): {_redact_gemini_key(str(sdk_exc))[:160]}", file=sys.stderr)
-                            raw_audio = _post_v1beta_interaction(api_key, payload)
-                    else:
-                        raw_audio = _post_v1beta_interaction(api_key, payload)
+                    # Call v1beta REST directly for gemini-3.8-* TTS (zero SDK retry/hang risk, strict socket timeout)
+                    raw_audio = _run_with_timeout(
+                        lambda: _post_v1beta_interaction(api_key, payload),
+                        GEMINI_CALL_HARD_TIMEOUT,
+                        f"REST interactions ({cand_model})",
+                    )
                 else:
                     prompt = (
                         f"Read aloud naturally in this voice — {voice_style}:\n\n{cand_text}"
@@ -386,17 +440,21 @@ def _synth_gemini_attempts(
                     )
                     if default_client is not None and types is not None:
                         try:
-                            resp = default_client.models.generate_content(
-                                model=cand_model,
-                                contents=prompt,
-                                config=types.GenerateContentConfig(
-                                    response_modalities=["AUDIO"],
-                                    speech_config=types.SpeechConfig(
-                                        voice_config=types.VoiceConfig(
-                                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-                                        )
+                            resp = _run_with_timeout(
+                                lambda: default_client.models.generate_content(
+                                    model=cand_model,
+                                    contents=prompt,
+                                    config=types.GenerateContentConfig(
+                                        response_modalities=["AUDIO"],
+                                        speech_config=types.SpeechConfig(
+                                            voice_config=types.VoiceConfig(
+                                                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                                            )
+                                        ),
                                     ),
                                 ),
+                                GEMINI_CALL_HARD_TIMEOUT,
+                                f"SDK generate_content ({cand_model})",
                             )
                             parts = resp.candidates[0].content.parts
                             for p in parts:
@@ -409,18 +467,26 @@ def _synth_gemini_attempts(
                                     )
                                     break
                         except Exception as sdk_exc:
-                            if _is_rate_limit(None, str(sdk_exc)) or _is_permanent_model_error(None, str(sdk_exc)):
+                            if isinstance(sdk_exc, TimeoutError) or _is_rate_limit(None, str(sdk_exc)) or _is_permanent_model_error(None, str(sdk_exc)):
                                 raise
-                            print(f"[audio] SDK generate_content fallback to REST ({cand_model}): {_redact_gemini_key(str(sdk_exc))[:160]}", file=sys.stderr)
-                            raw_audio = _post_v1beta_generate_content(api_key, cand_model, prompt, voice)
+                            _log(f"[audio] SDK generate_content fallback to REST ({cand_model}): {_redact_gemini_key(str(sdk_exc))[:160]}", stderr=True)
+                            raw_audio = _run_with_timeout(
+                                lambda: _post_v1beta_generate_content(api_key, cand_model, prompt, voice),
+                                GEMINI_CALL_HARD_TIMEOUT,
+                                f"REST generateContent ({cand_model})",
+                            )
                     else:
-                        raw_audio = _post_v1beta_generate_content(api_key, cand_model, prompt, voice)
+                        raw_audio = _run_with_timeout(
+                            lambda: _post_v1beta_generate_content(api_key, cand_model, prompt, voice),
+                            GEMINI_CALL_HARD_TIMEOUT,
+                            f"REST generateContent ({cand_model})",
+                        )
 
                 if raw_audio and write_pcm_or_wav_atomic(raw_audio, out_wav, sample_rate=24000):
                     return cand_model, None
 
                 last_error = f"Gemini {cand_model} returned empty/short audio"
-                print(f"[audio] {last_error} (variant {variant_idx + 1})", file=sys.stderr)
+                _log(f"[audio] {last_error} (variant {variant_idx + 1})", stderr=True)
                 variant_idx += 1
 
             except HTTPError as http_err:
@@ -462,7 +528,11 @@ def _synth_gemini_attempts(
             except (URLError, TimeoutError, Exception) as exc:
                 safe_err = _redact_gemini_key(str(exc))[:220].replace("\n", " ")
                 last_error = f"Gemini {cand_model} failed: {safe_err}"
-                print(f"[audio] Gemini TTS error ({cand_model}): {safe_err}", file=sys.stderr)
+                _log(f"[audio] Gemini TTS error ({cand_model}): {safe_err}", stderr=True)
+                if isinstance(exc, TimeoutError):
+                    if dead_models is not None:
+                        dead_models.add(cand_model)
+                    break
                 if _is_permanent_model_error(None, safe_err):
                     if dead_models is not None:
                         dead_models.add(cand_model)
@@ -536,6 +606,7 @@ def synth_edge_tts(
         asyncio = None
 
     last_err = ""
+    deadline = time.monotonic() + EDGE_TOTAL_BUDGET_SEC
     if edge_tts is not None and asyncio is not None:
         async def _run_edge(selected_voice: str, use_prosody: bool, use_boundary: bool):
             kwargs = {}
@@ -563,9 +634,21 @@ def synth_edge_tts(
             return bytes(audio_buf), local_words
 
         for edge_voice in voices:
+            if time.monotonic() >= deadline:
+                last_err = f"edge-tts exceeded {EDGE_TOTAL_BUDGET_SEC:.0f}s budget"
+                break
             for (use_prosody, use_boundary) in ((True, True), (False, False)):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.5:
+                    last_err = f"edge-tts exceeded {EDGE_TOTAL_BUDGET_SEC:.0f}s budget"
+                    break
+                call_timeout = min(EDGE_CALL_TIMEOUT_SEC, remaining)
                 try:
-                    data, local_words = asyncio.run(_run_edge(edge_voice, use_prosody, use_boundary))
+                    data, local_words = _run_with_timeout(
+                        lambda: asyncio.run(asyncio.wait_for(_run_edge(edge_voice, use_prosody, use_boundary), timeout=call_timeout)),
+                        call_timeout + 2.0,
+                        f"edge-tts ({edge_voice})",
+                    )
                     if len(data) >= 1500:
                         tmp_mp3.write_bytes(data)
                         run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(tmp_wav)])
@@ -574,6 +657,13 @@ def synth_edge_tts(
                             os.replace(str(tmp_wav), str(out_wav))
                             return True, local_words
                     last_err = f"{edge_voice} returned {len(data)} bytes"
+                except TimeoutError as exc:
+                    last_err = str(exc)
+                    _log(f"[audio] edge-tts timeout ({edge_voice}, prosody={use_prosody}): {last_err}", stderr=True)
+                    # If the WebSocket endpoint is silently dropping packets, abort immediately to gTTS/espeak
+                    tmp_mp3.unlink(missing_ok=True)
+                    tmp_wav.unlink(missing_ok=True)
+                    return False, []
                 except TypeError as exc:
                     last_err = str(exc)
                     # Older edge-tts without boundary kwarg: retry plain immediately
@@ -582,20 +672,23 @@ def synth_edge_tts(
                 except Exception as exc:
                     last_err = f"{type(exc).__name__}: {exc}"
                     if "403" in last_err:
-                        print(f"[audio] edge-tts HTTP 403 ({edge_voice}): {last_err[:160]}", file=sys.stderr)
+                        _log(f"[audio] edge-tts HTTP 403 ({edge_voice}): {last_err[:160]}", stderr=True)
                         tmp_mp3.unlink(missing_ok=True)
                         tmp_wav.unlink(missing_ok=True)
                         return False, []
-                    print(f"[audio] edge-tts retry ({edge_voice}, prosody={use_prosody}): {last_err[:140]}", file=sys.stderr)
+                    _log(f"[audio] edge-tts retry ({edge_voice}, prosody={use_prosody}): {last_err[:140]}", stderr=True)
             time.sleep(0.35)
 
     # CLI fallback (handles edge-tts binary differences)
     edge_bin = shutil.which("edge-tts")
-    if edge_bin:
+    if edge_bin and time.monotonic() < deadline:
         for edge_voice in voices[:2]:
             try:
                 tmp_mp3.unlink(missing_ok=True)
-                run([edge_bin, "--voice", edge_voice, "--text", spoken, "--write-media", str(tmp_mp3)])
+                run(
+                    [edge_bin, "--voice", edge_voice, "--text", spoken, "--write-media", str(tmp_mp3)],
+                    timeout=18.0,
+                )
                 if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
                     run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(tmp_wav)])
                     tmp_mp3.unlink(missing_ok=True)
@@ -607,7 +700,7 @@ def synth_edge_tts(
 
     tmp_mp3.unlink(missing_ok=True)
     tmp_wav.unlink(missing_ok=True)
-    print(f"[audio] edge-tts exhausted all voices ({last_err or 'empty response'})", file=sys.stderr)
+    _log(f"[audio] edge-tts exhausted all voices ({last_err or 'empty response'})", stderr=True)
     return False, []
 
 
@@ -623,7 +716,11 @@ def synth_gtts(text: str, out_wav: Path, lang: str = "en") -> bool:
     tmp_mp3 = out_wav.with_suffix(".gtts.mp3")
     tmp_wav = out_wav.with_suffix(".gtts.tmp.wav")
     try:
-        gTTS(text=spoken, lang=lang, slow=False).save(str(tmp_mp3))
+        _run_with_timeout(
+            lambda: gTTS(text=spoken, lang=lang, slow=False).save(str(tmp_mp3)),
+            GTTS_CALL_TIMEOUT_SEC,
+            "gTTS",
+        )
         if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 1000:
             tmp_mp3.unlink(missing_ok=True)
             return False
@@ -633,7 +730,7 @@ def synth_gtts(text: str, out_wav: Path, lang: str = "en") -> bool:
             os.replace(str(tmp_wav), str(out_wav))
             return True
     except Exception as exc:
-        print(f"[audio] gTTS fallback error: {exc}", file=sys.stderr)
+        _log(f"[audio] gTTS fallback error: {exc}", stderr=True)
     finally:
         tmp_mp3.unlink(missing_ok=True)
         tmp_wav.unlink(missing_ok=True)

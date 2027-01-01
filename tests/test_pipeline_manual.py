@@ -536,6 +536,69 @@ class ResilientTTSFallbackTests(unittest.TestCase):
             self.assertTrue((out_dir / "voice_master.wav").exists())
             self.assertTrue(len(timings["scenes"][0]["words"]) >= 4)
 
+    def test_hung_gemini_call_times_out_and_cascades(self):
+        dead = set()
+
+        def hang_forever(_api_key, _payload):
+            import time as _t
+            _t.sleep(5.0)
+            return self._fake_pcm()
+
+        def fast_gen_content(_api_key, _model, _prompt, _voice):
+            return self._fake_pcm()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "speech.wav"
+            with (
+                patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+                patch.dict(sys.modules, {"google": None, "google.genai": None, "google.genai.types": None}),
+                patch.object(audio, "GEMINI_CALL_HARD_TIMEOUT", 0.15),
+                patch.object(audio, "_post_v1beta_interaction", side_effect=hang_forever),
+                patch.object(audio, "_post_v1beta_generate_content", side_effect=fast_gen_content),
+            ):
+                model_used, err = audio._synth_gemini_attempts(
+                    "Timeout test.",
+                    "",
+                    output,
+                    "gemini-3.8-flash-tts",
+                    "Charon",
+                    dead_models=dead,
+                )
+
+        self.assertEqual(model_used, "gemini-2.5-flash-preview-tts")
+        self.assertIsNone(err)
+        self.assertIn("gemini-3.8-flash-tts", dead)
+        self.assertIn("gemini-3.8-flash-lite-tts", dead)
+
+    def test_hung_edge_tts_stream_aborts_quickly(self):
+        import asyncio as _asyncio
+
+        class HangingCommunicate:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            async def stream(self):
+                await _asyncio.sleep(5.0)
+                if False:
+                    yield {}
+
+        fake_edge = types.ModuleType("edge_tts")
+        fake_edge.Communicate = HangingCommunicate
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "edge.wav"
+            with (
+                patch.dict(sys.modules, {"edge_tts": fake_edge}),
+                patch.object(audio, "EDGE_CALL_TIMEOUT_SEC", 0.15),
+                patch.object(audio, "EDGE_TOTAL_BUDGET_SEC", 2.0),
+                patch.object(audio.shutil, "which", return_value=None),
+            ):
+                ok, words = audio.synth_edge_tts("Hello world.", output)
+            self.assertFalse(output.exists())
+
+        self.assertFalse(ok)
+        self.assertEqual(words, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -297,12 +297,14 @@ def mix_with_ffmpeg(bgm_path: Path, sfx_path: Path, voice_path: str | None, out_
             f"atrim=0:{duration:.3f},loudnorm=I=-14:TP=-1.5:LRA=11[out]"
         )
         cmd = [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
             "-i", str(bgm_path), "-i", str(sfx_path),
             "-filter_complex", fc, "-map", "[out]",
             "-ar", str(SR), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
         ]
-    subprocess.run(cmd, check=True)
+    if "-nostdin" not in cmd:
+        cmd = [cmd[0], "-nostdin", *cmd[1:]]
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, timeout=60.0)
 
 
 def main() -> None:
@@ -327,7 +329,9 @@ def main() -> None:
                         args.voice,
                     ],
                     text=True,
+                    stdin=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    timeout=15.0,
                 ).strip()
             )
             if vdur > duration:
