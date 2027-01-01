@@ -54,9 +54,20 @@ export async function renderExplainer({
   posterTime = null,
   posterWidth = 960,
   audioPath = null,
+  scenePayloadPath = null,
   browserInstance = null,
 } = {}) {
   const resolvedAudio = outMp4 && audioPath ? validateAudioPath(audioPath) : null;
+  let sceneParam = "";
+  if (scenePayloadPath) {
+    const absPayload = path.resolve(scenePayloadPath);
+    if (!fs.existsSync(absPayload)) {
+      throw new Error(`Scene payload file not found: ${absPayload}`);
+    }
+    const rawJson = fs.readFileSync(absPayload, "utf8");
+    const b64url = Buffer.from(rawJson, "utf8").toString("base64url");
+    sceneParam = `&scene=${encodeURIComponent(b64url)}`;
+  }
   const resolved = resolveTargetUrl(target, "", REPO_ROOT);
   const srv = await startStaticServer({ rootDir: REPO_ROOT, extraMount: resolved.extraMount });
   const ownBrowser = !browserInstance;
@@ -75,8 +86,8 @@ export async function renderExplainer({
     });
     const page = await context.newPage();
     const extraQ = resolved.extraQuery ? `&${resolved.extraQuery}` : "";
-    const fullUrl = `${srv.baseUrl}${resolved.urlPath}?aspect=${encodeURIComponent(normAspect)}&capture=1${extraQ}`;
-    await page.goto(fullUrl, { waitUntil: "networkidle", timeout: 30000 });
+    const fullUrl = `${srv.baseUrl}${resolved.urlPath}?aspect=${encodeURIComponent(normAspect)}&capture=1${extraQ}${sceneParam}`;
+    await page.goto(fullUrl, { waitUntil: "networkidle", timeout: 45000 });
     await page.waitForFunction(() => window.READY === true && typeof window.seekTo === "function", null, {
       timeout: readyTimeoutMs(15000),
     });
@@ -290,7 +301,8 @@ Options:
   --webp-dur <sec>        Animated WebP duration (default: 5.0)
   --poster <path.webp>    Output static WebP poster path
   --poster-time <sec>     Timestamp for poster frame
-  --audio <path.wav>      Optional audio track to mux into MP4`);
+  --audio <path.wav>      Optional audio track to mux into MP4
+  --scene-payload <json>  Optional dynamic episode scene payload JSON`);
     process.exit(0);
   }
 
@@ -317,6 +329,7 @@ Options:
     outPoster,
     posterTime: getOpt("--poster-time") ? Number(getOpt("--poster-time")) : null,
     audioPath: getOpt("--audio"),
+    scenePayloadPath: getOpt("--scene-payload"),
   })
     .then((res) => {
       console.log(JSON.stringify({ ok: true, id: res.meta.id, aspect: res.aspect, outMp4, outWebp, outPoster }));

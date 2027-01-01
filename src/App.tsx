@@ -9,7 +9,6 @@ import { OPTIMUS_HYBRID_STRESS_EPISODE } from './data/hybridStressEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, BgmStyle, Episode, StyleCatalogEntry } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
-import { CinemaStage } from './components/CinemaStage.tsx';
 import { RemotionHybridStage } from './components/RemotionHybridStage.tsx';
 import { StyleGalleryTab } from './components/StyleGalleryTab.tsx';
 import { EditorTab } from './components/EditorTab.tsx';
@@ -30,7 +29,7 @@ function readInitialTab(): TabKey {
   return 'studio';
 }
 
-const STORAGE_KEY = 'techpulse_studio_episode_v4';
+const STORAGE_KEY = 'techpulse_studio_episode_v5';
 
 function loadInitialEpisode(): Episode {
   try {
@@ -74,10 +73,9 @@ export default function App() {
   const [aspect, setAspect] = useState<AspectRatio>(() =>
     loadInitialEpisode().format === 'short' ? '9:16' : '16:9'
   );
-  const [previewMode, setPreviewMode] = useState<'hybrid' | 'classic'>('hybrid');
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
 
-  const accent: AccentTheme = episode.accent || 'cyan';
+  const accent: AccentTheme = episode.accent && episode.accent !== 'cyan' ? episode.accent : 'amber';
 
   useEffect(() => {
     try {
@@ -207,7 +205,6 @@ export default function App() {
     };
     setEpisode(next);
     setAspect('9:16');
-    setPreviewMode('hybrid');
     setTab('preview');
   };
 
@@ -324,7 +321,6 @@ export default function App() {
             onLoadHybridStress={() => {
               setEpisode(OPTIMUS_HYBRID_STRESS_EPISODE);
               setAspect('16:9');
-              setPreviewMode('hybrid');
             }}
             onOpenPreview={() => setTab('preview')}
           />
@@ -341,69 +337,26 @@ export default function App() {
         )}
 
         {tab === 'preview' && (
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h1 className="text-xl font-semibold text-white tracking-tight">
-                  {previewMode === 'hybrid'
-                    ? 'Hybrid Remotion & ExplainerStage Preview'
-                    : 'Classic Cinema Stage Preview'}
-                </h1>
-                <div className="text-xs text-slate-400 mt-1">
-                  <span>{episode.title}</span>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  <span>
-                    {previewMode === 'hybrid'
-                      ? 'Deterministic frame clock mixing React scenes and 133 code-rendered styles'
-                      : 'Legacy TechPulse deterministic 3D stage'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0a101d] border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('hybrid')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
-                    previewMode === 'hybrid'
-                      ? 'bg-white text-[#04060b]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Remotion Hybrid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode('classic')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
-                    previewMode === 'classic'
-                      ? 'bg-white text-[#04060b]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Classic Stage
-                </button>
+          <div className="flex flex-col gap-4">
+            <div>
+              <h1 className="text-xl font-semibold text-white tracking-tight">
+                ExplainerStage Preview
+              </h1>
+              <div className="text-xs text-stone-400 mt-1">
+                <span>{episode.title}</span>
+                <span className="mx-2" aria-hidden="true">·</span>
+                <span>Upgraded Three.js &amp; kinetic canvas engine — pixel-matched to GitHub Actions MP4</span>
               </div>
             </div>
 
-            {previewMode === 'hybrid' ? (
-              <RemotionHybridStage
-                episode={episode}
-                aspect={aspect}
-                accent={accent}
-                onAspectChange={setAspect}
-                onAccentChange={handleAccentChange}
-                onOpenStyles={() => setTab('styles')}
-              />
-            ) : (
-              <CinemaStage
-                episode={episode}
-                aspect={aspect}
-                accent={accent}
-                onAspectChange={setAspect}
-                onAccentChange={handleAccentChange}
-              />
-            )}
+            <RemotionHybridStage
+              episode={episode}
+              aspect={aspect}
+              accent={accent}
+              onAspectChange={setAspect}
+              onAccentChange={handleAccentChange}
+              onOpenStyles={() => setTab('styles')}
+            />
           </div>
         )}
 

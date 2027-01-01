@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Editorial Stage Pro · Upgraded ExplainerStage</title>
+  <script type="importmap">
+    { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+<script type="module">
+  import * as THREE from "three";
+  import { ExplainerStage } from "/core/runtime/stage.js";
+  import { clamp, lerp, Easing, createRng } from "/core/runtime/motion.js";
+
+  const params = new URLSearchParams(window.location.search);
+  function readScene() {
+    const raw = params.get("scene");
+    if (raw) {
+      try {
+        const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+        const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+        const bin = atob(b64 + pad);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+      } catch {
+        try { return JSON.parse(decodeURIComponent(raw)); } catch { /* ignore */ }
+      }
+    }
+    return window.__EXPLAINER_SCENE__ || {
+      type: "hook_slam",
+      chapter: "Editorial Stage Pro",
+      eyebrow: "Upgraded ExplainerStage",
+      headline: "DATA-DRIVEN 60FPS MOTION",
+      subline: "Zero blue cards · Real Three.js depth · Exact episode typography",
+      duration: 8,
+      accentHex: "#F59E0B",
+      narration: "Every headline, stat, comparison, chart, and timeline animates directly from your episode JSON inside ExplainerStage.",
+      data: {
+        eyebrow: "Upgraded Engine",
+        headline: "DATA-DRIVEN 60FPS MOTION",
+        subline: "Three.js depth + kinetic editorial typography",
+        stakes: "16:9 & 9:16 Safe",
+      },
+    };
+  }
+
+  const scene = readScene();
+  const accent = scene.accentHex || "#F59E0B";
+  const accentDark = scene.accentDark || "#B45309";
+  const bgHex = scene.bg || "#0B0B0C";
+  const paper = "#FAFAF9";
+  const muted = "#A8A29E";
+  const hairline = "rgba(250, 250, 249, 0.14)";
+  const dur = Math.max(1.5, Number(scene.duration) || 7);
+
+  // Disable stage.js top-left duplicate headline overlay; this style animates headline natively!
+  if (window.__EXPLAINER_SCENE__) window.__EXPLAINER_SCENE__.showHeadline = false;
+
+  const st = new ExplainerStage({
+    id: "editorial-stage-pro",
+    title: scene.headline || scene.data?.headline || "Editorial Stage Pro",
+    duration: dur,
+    fps: 30,
+    bg: bgHex,
+    narration: scene.narration || "",
+  });
+  if (st.scenePayload) {
+    st.scenePayload.showHeadline = false;
+  }
+
+  // Three.js matte obsidian architectural depth layer (warm amber/stone, ZERO blue!)
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+  renderer.setSize(st.W, st.H, false);
+  renderer.setPixelRatio(1);
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
+  renderer.setClearColor(new THREE.Color(bgHex), 1);
+  st.glContainer.appendChild(renderer.domElement);
+
+  const threeScene = new THREE.Scene();
+  threeScene.fog = new THREE.FogExp2(new THREE.Color(bgHex).getHex(), 0.042);
+  const camera = new THREE.PerspectiveCamera(46, st.W / st.H, 0.1, 100);
+  camera.position.set(0, 1.4, 9.2);
+
+  st.onResize((w, h) => {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  });
+
+  // Subtle architectural wireframe grid plane + floating warm ember particles
+  const gridGeo = new THREE.PlaneGeometry(42, 42, 28, 28);
+  const gridMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#292524"),
+    wireframe: true,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const grid = new THREE.Mesh(gridGeo, gridMat);
+  grid.rotation.x = -Math.PI / 2;
+  grid.position.y = -2.4;
+  threeScene.add(grid);
+
+  // Rotating subtle sculptural polyhedra (warm titanium/stone)
+  const knotGeo = new THREE.IcosahedronGeometry(2.3, 1);
+  const knotMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(accent),
+    wireframe: true,
+    transparent: true,
+    opacity: 0.12,
+  });
+  const knot = new THREE.Mesh(knotGeo, knotMat);
+  knot.position.set(st.isPortrait ? 0 : 4.2, st.isPortrait ? -1.2 : 0.4, -4.5);
+  threeScene.add(knot);
+
+  const ringGeo = new THREE.TorusGeometry(3.5, 0.025, 12, 96);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#D6D3D1"),
+    transparent: true,
+    opacity: 0.18,
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.copy(knot.position);
+  ring.rotation.x = 1.15;
+  threeScene.add(ring);
+
+  // Warm dust particles
+  const rng = createRng(4207);
+  const pCount = 260;
+  const pPos = new Float32Array(pCount * 3);
+  for (let i = 0; i < pCount; i++) {
+    pPos[i * 3] = (rng() - 0.5) * 28;
+    pPos[i * 3 + 1] = (rng() - 0.5) * 14;
+    pPos[i * 3 + 2] = -2 - rng() * 18;
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+  const pMat = new THREE.PointsMaterial({
+    color: new THREE.Color(accent),
+    size: 0.075,
+    transparent: true,
+    opacity: 0.55,
+  });
+  const dust = new THREE.Points(pGeo, pMat);
+  threeScene.add(dust);
+
+  // Wrap text helper for clean editorial typography
+  function wrapLines(ctx, text, maxW, maxLines = 3) {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > maxW && cur) {
+        lines.push(cur);
+        cur = w;
+        if (lines.length === maxLines - 1) break;
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  function easeIn(t, delay, len = 0.5) {
+    return Easing.easeOutCubic(clamp((t - delay) / Math.max(0.05, len), 0, 1));
+  }
+
+  const d = scene.data || {};
+  const sType = scene.type || "hook_slam";
+  const fontDisplay = 'Inter, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif';
+  const fontMono = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+  function drawHeader(ctx, t, eyebrow, headline, subline = "", topOffset = 0) {
+    const x0 = st.safe.left;
+    const maxW = st.safe.w * (st.isPortrait ? 0.96 : 0.86);
+    const yBase = st.safe.top + (st.isPortrait ? 84 : 52) + topOffset;
+
+    const eBar = easeIn(t, 0.04, 0.38);
+    if (eyebrow) {
+      ctx.save();
+      ctx.fillStyle = accent;
+      ctx.fillRect(x0, yBase + 4, lerp(0, 44, eBar), 4);
+      ctx.restore();
+      st.drawText(String(eyebrow).toUpperCase(), x0 + 58, yBase + 6, {
+        size: st.isPortrait ? 22 : 18,
+        weight: 700,
+        family: fontMono,
+        color: accent,
+        align: "left",
+        baseline: "middle",
+        alpha: eBar,
+        maxWidth: maxW - 58,
+      });
+    }
+
+    const headSize = st.isPortrait ? 68 : 66;
+    ctx.save();
+    ctx.font = `900 ${headSize}px ${fontDisplay}`;
+    const lines = wrapLines(ctx, headline || "", maxW, 2);
+    ctx.restore();
+
+    let nextY = yBase + (eyebrow ? 48 : 10);
+    lines.forEach((ln, idx) => {
+      const p = easeIn(t, 0.1 + idx * 0.1, 0.48);
+      st.drawText(ln, x0, nextY + lerp(28, 0, p), {
+        size: headSize,
+        weight: 900,
+        family: fontDisplay,
+        color: paper,
+        align: "left",
+        baseline: "top",
+        alpha: p,
+        maxWidth: maxW,
+      });
+      nextY += headSize * 1.06;
+    });
+
+    if (subline) {
+      const ps = easeIn(t, 0.32, 0.46);
+      st.drawText(String(subline), x0, nextY + 14 + lerp(16, 0, ps), {
+        size: st.isPortrait ? 28 : 25,
+        weight: 500,
+        family: fontDisplay,
+        color: muted,
+        align: "left",
+        baseline: "top",
+        alpha: ps,
+        maxWidth: maxW,
+      });
+      nextY += 54;
+    }
+
+    // Hairline divider
+    const pd = easeIn(t, 0.25, 0.65);
+    ctx.save();
+    ctx.fillStyle = hairline;
+    ctx.fillRect(x0, nextY + 16, maxW * pd, 1.5);
+    ctx.restore();
+
+    return nextY + 46;
+  }
+
+  function renderHook(ctx, t) {
+    const x0 = st.safe.left;
+    const maxW = st.safe.w;
+    const cy = st.H * (st.isPortrait ? 0.42 : 0.44);
+    const e0 = easeIn(t, 0.05, 0.35);
+
+    st.drawText(String(d.eyebrow || scene.chapter || "BREAKDOWN").toUpperCase(), x0, cy - (st.isPortrait ? 220 : 190), {
+      size: st.isPortrait ? 26 : 22,
+      weight: 700,
+      family: fontMono,
+      color: accent,
+      align: "left",
+      baseline: "middle",
+      alpha: e0,
+    });
+
+    const headSize = st.isPortrait ? 96 : 112;
+    ctx.save();
+    ctx.font = `900 ${headSize}px ${fontDisplay}`;
+    const lines = wrapLines(ctx, d.headline || scene.headline || "", maxW * 0.94, 3);
+    ctx.restore();
+    lines.forEach((ln, i) => {
+      const p = easeIn(t, 0.12 + i * 0.14, 0.45);
+      st.drawText(ln, x0 + lerp(-24, 0, p), cy - 120 + i * headSize * 1.02 + lerp(44, 0, p), {
+        size: headSize,
+        weight: 900,
+        family: fontDisplay,
+        color: i === lines.length - 1 ? accent : paper,
+        align: "left",
+        baseline: "top",
+        alpha: p,
+        maxWidth: maxW * 0.94,
+      });
+    });
+
+    const barP = easeIn(t, 0.35, 0.7);
+    ctx.save();
+    ctx.fillStyle = accent;
+    ctx.fillRect(x0, cy + lines.length * headSize * 0.98 - 96, maxW * 0.36 * barP, 8);
+    ctx.restore();
+
+    if (d.subline) {
+      const ps = easeIn(t, 0.52, 0.5);
+      st.drawText(String(d.subline), x0, cy + lines.length * headSize * 0.98 - 64 + lerp(16, 0, ps), {
+        size: st.isPortrait ? 34 : 30,
+        weight: 500,
+        color: "#D6D3D1",
+        align: "left",
+        baseline: "top",
+        alpha: ps,
+        maxWidth: maxW * 0.85,
+      });
+    }
+    if (d.stakes) {
+      const pk = easeIn(t, 0.85, 0.5);
+      st.drawText(String(d.stakes).toUpperCase(), x0, cy + lines.length * headSize * 0.98 + 8, {
+        size: st.isPortrait ? 24 : 20,
+        weight: 700,
+        family: fontMono,
+        color: muted,
+        align: "left",
+        baseline: "top",
+        alpha: pk,
+        maxWidth: maxW * 0.85,
+      });
+    }
+  }
+
+  function renderBigStat(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || scene.chapter, d.headline || scene.headline, d.subline || "");
+    const targetVal = Number(d.stat_value ?? 100);
+    const decimals = Number(d.stat_decimals ?? 0);
+    const suffix = String(d.stat_suffix || "");
+    const countP = Easing.easeOutExpo(clamp((t - 0.25) / 1.8, 0, 1));
+    const displayVal = (targetVal * countP).toFixed(decimals) + suffix;
+    const ringPct = clamp(Number(d.ring_percent ?? 78) / 100, 0.05, 1);
+
+    const cx = st.isPortrait ? st.W / 2 : st.safe.left + 260;
+    const cy = st.isPortrait ? startY + 280 : startY + 240;
+    const radius = st.isPortrait ? 185 : 175;
+
+    // Animated precision dial (zero blue!)
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = accent;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ringPct * countP);
+    ctx.stroke();
+    ctx.restore();
+
+    st.drawText(displayVal, cx, cy - 12, {
+      size: st.isPortrait ? 92 : 96,
+      weight: 900,
+      family: fontMono,
+      color: paper,
+      align: "center",
+      baseline: "middle",
+    });
+    st.drawText(String(d.stat_label || "").toUpperCase(), cx, cy + 68, {
+      size: 20,
+      weight: 700,
+      family: fontMono,
+      color: muted,
+      align: "center",
+      baseline: "middle",
+      maxWidth: radius * 1.5,
+    });
+
+    if (d.delta) {
+      const pd = easeIn(t, 0.9, 0.5);
+      const dx = st.isPortrait ? st.safe.left : cx + radius + 90;
+      const dy = st.isPortrait ? cy + radius + 90 : cy - 30;
+      st.drawText("BENCHMARK DELTA", dx, dy - 34, {
+        size: 18,
+        weight: 700,
+        family: fontMono,
+        color: accent,
+        align: st.isPortrait ? "left" : "left",
+        alpha: pd,
+      });
+      st.drawText(String(d.delta), dx, dy + 8, {
+        size: st.isPortrait ? 38 : 42,
+        weight: 800,
+        color: paper,
+        align: "left",
+        alpha: pd,
+        maxWidth: st.isPortrait ? st.safe.w : st.safe.right - dx,
+      });
+    }
+  }
+
+  function renderBumper(ctx, t) {
+    const p = easeIn(t, 0.08, 0.45);
+    const num = String(d.chapter_number || "01").padStart(2, "0");
+    st.drawText(num, st.safe.left, st.H * 0.44 + lerp(50, 0, p), {
+      size: st.isPortrait ? 210 : 240,
+      weight: 900,
+      family: fontMono,
+      color: accent,
+      align: "left",
+      baseline: "middle",
+      alpha: p * 0.95,
+    });
+    const xText = st.isPortrait ? st.safe.left : st.safe.left + 320;
+    const yText = st.isPortrait ? st.H * 0.56 : st.H * 0.41;
+    st.drawText(String(d.eyebrow || scene.chapter || "").toUpperCase(), xText, yText - 36, {
+      size: 22,
+      weight: 700,
+      family: fontMono,
+      color: muted,
+      alpha: easeIn(t, 0.2, 0.4),
+    });
+    st.drawText(String(d.headline || scene.headline || ""), xText, yText + 12, {
+      size: st.isPortrait ? 64 : 74,
+      weight: 900,
+      color: paper,
+      maxWidth: st.safe.right - xText,
+      alpha: easeIn(t, 0.28, 0.45),
+    });
+    if (d.subline) {
+      st.drawText(String(d.subline), xText, yText + (st.isPortrait ? 96 : 108), {
+        size: 28,
+        weight: 500,
+        color: "#D6D3D1",
+        maxWidth: st.safe.right - xText,
+        alpha: easeIn(t, 0.48, 0.5),
+      });
+    }
+  }
+
+  function renderVsBattle(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || scene.chapter, d.headline || scene.headline);
+    const left = d.left || {};
+    const right = d.right || {};
+    const cols = st.isPortrait
+      ? [{ item: left, x: st.safe.left, w: st.safe.w, y: startY + 20 }, { item: right, x: st.safe.left, w: st.safe.w, y: startY + 420 }]
+      : [{ item: left, x: st.safe.left, w: (st.safe.w - 80) / 2, y: startY + 30 }, { item: right, x: st.safe.left + (st.safe.w + 80) / 2, w: (st.safe.w - 80) / 2, y: startY + 30 }];
+
+    cols.forEach(({ item, x, y, w }, ci) => {
+      const p = easeIn(t, 0.25 + ci * 0.22, 0.5);
+      const isLead = ci === 0;
+      ctx.save();
+      ctx.globalAlpha = p;
+      ctx.fillStyle = "rgba(255,255,255,0.035)";
+      ctx.fillRect(x, y + lerp(28, 0, p), w, st.isPortrait ? 330 : 410);
+      ctx.fillStyle = isLead ? accent : "#D6D3D1";
+      ctx.fillRect(x, y + lerp(28, 0, p), w, 5);
+      ctx.restore();
+
+      const oy = y + lerp(28, 0, p);
+      st.drawText(String(item.name || (ci === 0 ? "A" : "B")), x + 32, oy + 48, {
+        size: st.isPortrait ? 36 : 40,
+        weight: 800,
+        color: isLead ? accent : paper,
+        maxWidth: w - 64,
+        alpha: p,
+      });
+      if (item.subtitle || item.tag) {
+        st.drawText(String(item.subtitle || item.tag), x + 32, oy + 96, {
+          size: 22,
+          weight: 500,
+          color: muted,
+          maxWidth: w - 64,
+          alpha: p,
+        });
+      }
+      const rows = Array.isArray(item.stats) ? item.stats : Array.isArray(item.specs) ? item.specs : [];
+      if (rows.length > 0) {
+        rows.slice(0, 4).forEach((r, ri) => {
+          const rp = easeIn(t, 0.55 + ci * 0.16 + ri * 0.16, 0.42);
+          const ry = oy + 150 + ri * (st.isPortrait ? 44 : 58);
+          const lbl = typeof r === "string" ? r : `${r.label || r.k || ""}`;
+          const val = typeof r === "string" ? "" : `${r.value || r.v || ""}`;
+          st.drawText(lbl, x + 32, ry, { size: 22, weight: 500, color: muted, alpha: rp, maxWidth: w * 0.6 });
+          if (val) {
+            st.drawText(val, x + w - 32, ry, { size: 24, weight: 700, family: fontMono, color: paper, align: "right", alpha: rp });
+          }
+        });
+      } else if (item.metric_label || item.value !== undefined) {
+        const mp = Easing.easeOutExpo(clamp((t - (0.45 + ci * 0.2)) / 1.35, 0, 1));
+        const valNum = Number(item.value ?? 0);
+        const maxNum = Math.max(valNum || 1, Number(item.max_value ?? 100));
+        const ratio = clamp(valNum / maxNum, 0.08, 1) * mp;
+        const unit = item.unit ? ` ${item.unit}` : "";
+        const mLabel = String(item.metric_label || "KEY METRIC").toUpperCase();
+        const my = oy + (st.isPortrait ? 168 : 190);
+        st.drawText(mLabel, x + 32, my, {
+          size: 18, weight: 700, family: fontMono, color: item.winner ? accent : muted, alpha: mp,
+        });
+        st.drawText(`${(valNum * mp).toFixed(valNum % 1 === 0 ? 0 : 1)}${unit}`, x + 32, my + 58, {
+          size: st.isPortrait ? 58 : 72,
+          weight: 900,
+          family: fontMono,
+          color: item.winner ? accent : paper,
+          alpha: mp,
+          maxWidth: w - 64,
+        });
+        const barW = w - 64;
+        const barY = my + (st.isPortrait ? 114 : 138);
+        ctx.save();
+        ctx.fillStyle = "rgba(255,255,255,0.1)";
+        ctx.fillRect(x + 32, barY, barW, 14);
+        ctx.fillStyle = item.winner ? accent : "#A8A29E";
+        ctx.fillRect(x + 32, barY, barW * ratio, 14);
+        ctx.restore();
+      }
+    });
+
+    if (d.verdict) {
+      const pv = easeIn(t, Math.min(dur - 1.2, 2.2), 0.5);
+      st.drawText(`VERDICT · ${d.verdict}`, st.safe.left, st.safe.bottom - (st.isPortrait ? 190 : 120), {
+        size: st.isPortrait ? 24 : 24,
+        weight: 800,
+        family: fontMono,
+        color: accent,
+        alpha: pv,
+        maxWidth: st.safe.w,
+      });
+    }
+  }
+
+  function renderBenchRace(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || scene.chapter, d.headline || scene.headline, d.subline || "");
+    const rows = Array.isArray(d.rows) ? d.rows : [];
+    const maxVal = Math.max(1, ...rows.map((r) => Number(r.value) || 0));
+    const rowH = st.isPortrait ? 116 : 102;
+    const barW = st.safe.w * (st.isPortrait ? 0.96 : 0.74);
+
+    rows.slice(0, 6).forEach((r, i) => {
+      const p = Easing.easeOutExpo(clamp((t - (0.3 + i * 0.16)) / 1.1, 0, 1));
+      const y = startY + 14 + i * rowH;
+      const val = Number(r.value) || 0;
+      const ratio = clamp(val / maxVal, 0.04, 1) * p;
+      const isWin = i === 0 || r.highlight;
+
+      st.drawText(String(r.label || ""), st.safe.left, y, {
+        size: st.isPortrait ? 26 : 24,
+        weight: isWin ? 800 : 600,
+        color: isWin ? paper : "#D6D3D1",
+        maxWidth: st.safe.w * 0.72,
+      });
+
+      const trackY = y + 34;
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.09)";
+      ctx.fillRect(st.safe.left, trackY, barW, 18);
+      ctx.fillStyle = isWin ? accent : "#78716C";
+      ctx.fillRect(st.safe.left, trackY, barW * ratio, 18);
+      ctx.restore();
+
+      const valLabel = r.display || `${(val * p).toFixed(r.decimals || 0)}${r.unit || ""}`;
+      st.drawText(valLabel, st.safe.left + barW + 24, trackY + 9, {
+        size: 24,
+        weight: 800,
+        family: fontMono,
+        color: isWin ? accent : paper,
+        baseline: "middle",
+        align: st.isPortrait ? "right" : "left",
+      });
+    });
+  }
+
+  function renderTerminal(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || scene.chapter, d.headline || scene.headline);
+    const x0 = st.safe.left;
+    const w = st.safe.w;
+    const h = st.isPortrait ? 520 : 390;
+
+    ctx.save();
+    ctx.fillStyle = "#111113";
+    ctx.strokeStyle = "rgba(250,250,249,0.16)";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(x0, startY + 16, w, h);
+    ctx.strokeRect(x0, startY + 16, w, h);
+    // Warm editorial window dots (stone/amber/crimson)
+    ["#E11D48", "#F59E0B", "#78716C"].forEach((col, i) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(x0 + 28 + i * 24, startY + 42, 6, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    const prompt = String(d.prompt_cmd || "$ run audit --verify");
+    const typeP = clamp((t - 0.25) / 1.1, 0, 1);
+    const typedPrompt = prompt.slice(0, Math.floor(prompt.length * typeP));
+    const cursor = Math.floor(t * 2.5) % 2 === 0 ? "▌" : "";
+    st.drawText(typedPrompt + (typeP < 1 ? cursor : ""), x0 + 32, startY + 96, {
+      size: st.isPortrait ? 24 : 25,
+      weight: 700,
+      family: fontMono,
+      color: accent,
+      maxWidth: w - 64,
+    });
+
+    const lines = Array.isArray(d.terminal_lines) ? d.terminal_lines : [];
+    lines.slice(0, 6).forEach((ln, i) => {
+      const lp = easeIn(t, 1.0 + i * 0.48, 0.35);
+      st.drawText(String(ln), x0 + 32, startY + 158 + i * 44 + lerp(10, 0, lp), {
+        size: st.isPortrait ? 22 : 22,
+        weight: 500,
+        family: fontMono,
+        color: "#E7E5E4",
+        alpha: lp,
+        maxWidth: w - 64,
+      });
+    });
+
+    if (d.output_badge) {
+      const bp = easeIn(t, Math.min(dur - 1.4, 2.8), 0.45);
+      st.drawText(String(d.output_badge), x0, startY + h + 44, {
+        size: 24,
+        weight: 800,
+        family: fontMono,
+        color: accent,
+        alpha: bp,
+        maxWidth: w,
+      });
+    }
+  }
+
+  function renderTimeline(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || scene.chapter, d.headline || scene.headline);
+    const steps = Array.isArray(d.steps) ? d.steps : [];
+    const n = Math.max(1, Math.min(5, steps.length));
+    const spineP = Easing.easeOutCubic(clamp((t - 0.25) / 1.8, 0, 1));
+
+    if (st.isPortrait) {
+      const xSpine = st.safe.left + 28;
+      const y0 = startY + 40;
+      const stepH = 175;
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      ctx.fillRect(xSpine - 2, y0, 4, stepH * (n - 1));
+      ctx.fillStyle = accent;
+      ctx.fillRect(xSpine - 2, y0, 4, stepH * (n - 1) * spineP);
+      ctx.restore();
+
+      steps.slice(0, n).forEach((s, i) => {
+        const p = easeIn(t, 0.3 + i * 0.42, 0.45);
+        const y = y0 + i * stepH;
+        ctx.save();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(xSpine, y + 12, 11 * p, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        st.drawText(String(s.date || s.year || `0${i + 1}`), xSpine + 42, y, { size: 22, weight: 800, family: fontMono, color: accent, alpha: p });
+        st.drawText(String(s.title || s.label || ""), xSpine + 42, y + 34, { size: 32, weight: 800, color: paper, alpha: p, maxWidth: st.safe.w - 80 });
+        if (s.detail || s.desc) {
+          st.drawText(String(s.detail || s.desc), xSpine + 42, y + 78, { size: 22, weight: 500, color: muted, alpha: p, maxWidth: st.safe.w - 80 });
+        }
+      });
+    } else {
+      const ySpine = startY + 185;
+      const colW = st.safe.w / n;
+      const xStart = st.safe.left + colW * 0.5;
+      const xEnd = st.safe.left + colW * (n - 0.5);
+      const span = Math.max(0, xEnd - xStart);
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.fillRect(xStart, ySpine - 2, span, 4);
+      ctx.fillStyle = accent;
+      ctx.fillRect(xStart, ySpine - 2, span * spineP, 4);
+      ctx.restore();
+
+      steps.slice(0, n).forEach((s, i) => {
+        const p = easeIn(t, 0.3 + i * 0.36, 0.45);
+        const x = st.safe.left + colW * (i + 0.5);
+        const maxColW = colW - 44;
+        ctx.save();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(x, ySpine, 12 * p, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        st.drawText(String(s.date || s.year || `0${i + 1}`), x, ySpine - 44, {
+          size: 22, weight: 800, family: fontMono, color: accent, align: "center", alpha: p, maxWidth: maxColW,
+        });
+        st.drawText(String(s.title || s.label || ""), x, ySpine + 38, {
+          size: 25, weight: 800, color: paper, align: "center", alpha: p, maxWidth: maxColW,
+        });
+        if (s.detail || s.desc) {
+          ctx.save();
+          ctx.font = `500 19px ${fontDisplay}`;
+          const dLines = wrapLines(ctx, String(s.detail || s.desc), maxColW, 3);
+          ctx.restore();
+          dLines.forEach((ln, li) => {
+            st.drawText(ln, x, ySpine + 80 + li * 26, {
+              size: 19, weight: 500, color: muted, align: "center", alpha: p, maxWidth: maxColW,
+            });
+          });
+        }
+      });
+    }
+  }
+
+  function renderQuoteOrHeadline(ctx, t) {
+    const startY = drawHeader(ctx, t, d.eyebrow || d.publication || scene.chapter, d.headline || scene.headline);
+    const bodyText = d.quote || d.excerpt || scene.narration || "";
+    const fontSize = st.isPortrait ? 40 : 42;
+    ctx.save();
+    ctx.font = `700 ${fontSize}px ${fontDisplay}`;
+    const lines = wrapLines(ctx, `"${bodyText}"`, st.safe.w * 0.9, 5);
+    ctx.restore();
+    lines.forEach((ln, i) => {
+      const p = easeIn(t, 0.42 + i * 0.14, 0.5);
+      st.drawText(ln, st.safe.left + 26, startY + 26 + i * (fontSize * 1.28) + lerp(22, 0, p), {
+        size: fontSize,
+        weight: 700,
+        color: paper,
+        alpha: p,
+        maxWidth: st.safe.w - 40,
+      });
+    });
+
+    // Editorial vertical quote bar
+    ctx.save();
+    ctx.fillStyle = accent;
+    ctx.fillRect(st.safe.left, startY + 24, 6, lines.length * fontSize * 1.28 * easeIn(t, 0.3, 0.7));
+    ctx.restore();
+
+    const byline = [d.display_name || d.publication, d.handle || d.article_date, d.caveat].filter(Boolean).join("  ·  ");
+    if (byline) {
+      st.drawText(byline, st.safe.left, startY + 56 + lines.length * fontSize * 1.28, {
+        size: 22,
+        weight: 600,
+        family: fontMono,
+        color: muted,
+        alpha: easeIn(t, 0.95, 0.5),
+        maxWidth: st.safe.w,
+      });
+    }
+  }
+
+  st.start((t) => {
+    // 1. Live animated Three.js background camera & sculpture drift
+    const normT = t / dur;
+    camera.position.x = Math.sin(normT * Math.PI * 1.6) * 1.4;
+    camera.position.y = 1.25 + Math.cos(normT * Math.PI * 1.1) * 0.35;
+    camera.position.z = lerp(9.8, 7.6, normT);
+    camera.lookAt(0, 0.2, -3.5);
+    grid.position.z = (t * 0.9) % 1.5;
+    knot.rotation.y = t * 0.24;
+    knot.rotation.x = t * 0.14;
+    ring.rotation.z = -t * 0.19;
+    dust.position.y = Math.sin(t * 0.35) * 0.25;
+    renderer.render(threeScene, camera);
+
+    const ctx = st.ctx;
+    // Matte charcoal radial vignette for crisp typography legibility
+    ctx.save();
+    const vg = ctx.createRadialGradient(st.W * 0.5, st.H * 0.45, st.W * 0.12, st.W * 0.5, st.H * 0.5, st.W * 0.85);
+    vg.addColorStop(0, "rgba(11,11,12,0.12)");
+    vg.addColorStop(1, "rgba(11,11,12,0.72)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, st.W, st.H);
+    ctx.restore();
+
+    // 2. Scene-specific animated editorial typography & charts
+    if (sType === "hook_slam") renderHook(ctx, t);
+    else if (sType === "big_stat") renderBigStat(ctx, t);
+    else if (sType === "chapter_bumper") renderBumper(ctx, t);
+    else if (sType === "vs_battle") renderVsBattle(ctx, t);
+    else if (sType === "bench_race") renderBenchRace(ctx, t);
+    else if (sType === "terminal_demo") renderTerminal(ctx, t);
+    else if (sType === "timeline_node") renderTimeline(ctx, t);
+    else renderQuoteOrHeadline(ctx, t);
+  });
+</script>
+</body>
+</html>

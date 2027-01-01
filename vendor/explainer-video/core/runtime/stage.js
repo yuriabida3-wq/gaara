@@ -19,6 +19,24 @@ export function parseAspectParam(raw) {
   return "16:9";
 }
 
+function decodeSceneParam(raw) {
+  if (!raw) return null;
+  try {
+    const b64 = String(raw).replace(/-/g, "+").replace(/_/g, "/");
+    const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+    const bin = atob(b64 + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+  } catch {
+    try {
+      return JSON.parse(decodeURIComponent(raw));
+    } catch {
+      return null;
+    }
+  }
+}
+
 export class ExplainerStage {
   constructor(options = {}) {
     const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
@@ -27,19 +45,23 @@ export class ExplainerStage {
     this.fitViewport = params.get("fit") === "1";
     this.minimalHud = params.get("hud") === "0";
     this.showSafeGuide = params.get("safe") === "1";
+    this.scenePayload =
+      decodeSceneParam(params.get("scene")) ||
+      (typeof window !== "undefined" ? window.__EXPLAINER_SCENE__ : null) ||
+      null;
 
     this.meta = {
       id: options.id || "explainer-demo",
-      title: options.title || "Explainer Video",
-      duration: options.duration || 15,
+      title: this.scenePayload?.headline || options.title || "Explainer Video",
+      duration: Number(this.scenePayload?.duration) || options.duration || 15,
       fps: options.fps || 30,
       chapters: options.chapters || [],
       captions: options.captions || [],
       events: options.events || [],
       bgm: options.bgm,
-      narration: options.narration,
+      narration: this.scenePayload?.narration || options.narration,
       lang: options.lang,
-      bg: options.bg || "#0B0F17",
+      bg: this.scenePayload?.bg || options.bg || "#0B0B0C",
     };
 
     this.container = options.container || document.body;
@@ -611,6 +633,112 @@ export class ExplainerStage {
     ctx.restore();
   }
 
+  _drawScenePayloadOverlay(t) {
+    const sp = this.scenePayload;
+    if (!sp || sp.overlay === false) return;
+    const accent = sp.accentHex || "#F59E0B";
+    const dur = Math.max(1.0, Number(sp.duration) || this.meta.duration || 6);
+    const ctx = this.ctx;
+
+    // 1. Subtle animated top-left chapter + headline scrim (fades out so 3D/shader shines)
+    if (sp.headline && sp.showHeadline !== false) {
+      const enter = Easing.easeOutCubic(clamp((t - 0.12) / 0.42, 0, 1));
+      const exit = 1 - Easing.easeInCubic(clamp((t - Math.min(dur - 0.6, 3.6)) / 0.48, 0, 1));
+      const alpha = Math.min(enter, exit);
+      if (alpha > 0.02) {
+        const padX = this.safe.left;
+        const topY = this.safe.top + (this.isPortrait ? 30 : 20);
+        const shiftX = lerp(-24, 0, enter);
+        const maxW = this.safe.w * (this.isPortrait ? 0.92 : 0.62);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Soft matte charcoal scrim behind text (no box card, no blue!)
+        const grad = ctx.createLinearGradient(0, 0, 0, topY + (this.isPortrait ? 210 : 170));
+        grad.addColorStop(0, "rgba(10, 10, 11, 0.78)");
+        grad.addColorStop(0.7, "rgba(10, 10, 11, 0.32)");
+        grad.addColorStop(1, "rgba(10, 10, 11, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.W, topY + (this.isPortrait ? 220 : 180));
+
+        // Vertical accent bar
+        ctx.fillStyle = accent;
+        ctx.fillRect(padX + shiftX, topY, 5, this.isPortrait ? 92 : 76);
+
+        if (sp.chapter || sp.eyebrow) {
+          ctx.font = `700 ${this.isPortrait ? 22 : 18}px Inter, -apple-system, sans-serif`;
+          ctx.fillStyle = accent;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(String(sp.eyebrow || sp.chapter).toUpperCase(), padX + shiftX + 20, topY + 2, maxW);
+        }
+
+        ctx.font = `800 ${this.isPortrait ? 44 : 40}px Inter, -apple-system, sans-serif`;
+        ctx.fillStyle = "#FAFAF9";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.shadowColor = "rgba(0,0,0,0.6)";
+        ctx.shadowBlur = 12;
+        ctx.fillText(String(sp.headline), padX + shiftX + 20, topY + (this.isPortrait ? 34 : 30), maxW);
+        ctx.restore();
+      }
+    }
+
+    // 2. Word-synced kinetic captions inside safe zone
+    if (sp.showCaptions !== false && sp.narration) {
+      const words = String(sp.narration).trim().split(/\s+/).filter(Boolean);
+      if (words.length) {
+        const chunkSize = this.isPortrait ? 4 : 7;
+        const wordIdx = Math.min(words.length - 1, Math.floor((t / dur) * words.length));
+        const chunkIdx = Math.floor(wordIdx / chunkSize);
+        const start = chunkIdx * chunkSize;
+        const chunkWords = words.slice(start, start + chunkSize);
+        const activeInChunk = wordIdx - start;
+
+        const fontSize = this.isPortrait ? 44 : 34;
+        const y = this.safe.bottom - (this.isPortrait ? 68 : 34);
+        ctx.save();
+        ctx.font = `700 ${fontSize}px Inter, -apple-system, sans-serif`;
+        const joined = chunkWords.join(" ");
+        const totalW = Math.min(this.safe.w - 40, ctx.measureText(joined).width);
+        const scaleFit = totalW < ctx.measureText(joined).width ? totalW / ctx.measureText(joined).width : 1;
+
+        // Soft bottom vignette scrim for readability (no clunky pill card)
+        const bGrad = ctx.createLinearGradient(0, y - fontSize * 2.1, 0, this.H);
+        bGrad.addColorStop(0, "rgba(10,10,11,0)");
+        bGrad.addColorStop(0.55, "rgba(10,10,11,0.58)");
+        bGrad.addColorStop(1, "rgba(10,10,11,0.86)");
+        ctx.fillStyle = bGrad;
+        ctx.fillRect(0, y - fontSize * 2.1, this.W, this.H - (y - fontSize * 2.1));
+
+        ctx.translate(this.W / 2, y);
+        ctx.scale(scaleFit, scaleFit);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const spaceW = ctx.measureText(" ").width;
+        const widths = chunkWords.map((w) => ctx.measureText(w).width);
+        const lineW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, chunkWords.length - 1);
+        let cx = -lineW / 2;
+        ctx.shadowColor = "rgba(0,0,0,0.85)";
+        ctx.shadowBlur = 14;
+        chunkWords.forEach((w, i) => {
+          ctx.fillStyle = i === activeInChunk ? accent : "#FAFAF9";
+          ctx.fillText(w, cx, 0);
+          cx += widths[i] + spaceW;
+        });
+        ctx.restore();
+      }
+    }
+
+    // 3. Slim bottom progress hairline (3px, matte neutral track + accent fill)
+    const prog = clamp(t / dur, 0, 1);
+    ctx.save();
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillRect(0, this.H - 4, this.W, 4);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, this.H - 4, Math.round(this.W * prog), 4);
+    ctx.restore();
+  }
+
   seekTo(t) {
     this.currentTime = clamp(t, 0, this.meta.duration);
     this.frameTexts = [];
@@ -621,6 +749,7 @@ export class ExplainerStage {
     if (this.renderCallback) {
       this.renderCallback(this.currentTime, this);
     }
+    this._drawScenePayloadOverlay(this.currentTime);
     this._drawSafeOverlay();
     if (this._hudUpdate) this._hudUpdate(this.currentTime);
     window.READY = true;

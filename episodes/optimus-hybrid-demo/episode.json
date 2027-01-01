@@ -1,11 +1,11 @@
 {
   "id": "optimus-hybrid-demo",
   "title": "Tesla Optimus Gen 3 Uncut Demo Review: Real Autonomy or Still Hype?",
-  "slug": "optimus-hybrid-stress",
+  "slug": "optimus-hybrid-demo",
   "topic": "Tesla Optimus Gen 3 Autonomous Press Release Review vs Figure 03",
   "format": "long",
-  "accent": "cyan",
-  "backdrop_theme": "auto",
+  "accent": "amber",
+  "backdrop_theme": "studio",
   "style_blueprint": "ai_grid_farzad",
   "voice_mode": "hybrid_intro_outro",
   "signature_test": "The Factory Cost-Per-Hour Test",
@@ -88,14 +88,15 @@
         "subline": "2m39s multi-task reel + ~3m uncut 1v1 soccer — all on onboard cameras",
         "stakes": "Uncut Autonomy Breakdown vs Factory Reality"
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "stamp",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s02-hand-dof",
@@ -172,7 +173,7 @@
         "highlight_phrase": "uncut ~3-minute 1v1 match"
       },
       "engine": "explainer_stage",
-      "style_id": "vox-halftone",
+      "style_id": "exploded-3d",
       "sfx_events": [
         {
           "t": 0.1,
@@ -208,14 +209,15 @@
         "headline": "SOCCER VS SHIFT WORK",
         "subline": "Onboard Vision · Dual-Robot Load · Figure 03 Counter-Bet"
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "stamp",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s05-spec-vs",
@@ -257,14 +259,15 @@
         },
         "verdict": "DEXTERITY & VISION SCALE VS TACTILE GRASP & UPTIME"
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "stamp",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s06-spec-race",
@@ -328,14 +331,15 @@
           }
         ]
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "whoosh",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s07-actuator-test",
@@ -367,14 +371,15 @@
         "output_badge": "AUTONOMY LEAP ≠ VOLUME YIELD YET",
         "caveat": "Uncut demos still reflect controlled Palo Alto test conditions, not noisy 24/7 factory shifts."
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "radar_ping",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s08-timeline",
@@ -416,14 +421,15 @@
           }
         ]
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "whoosh",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     },
     {
       "id": "s09-power-dock",
@@ -449,16 +455,17 @@
         "stat_label": "Pack size class powering compute + ~50 actuators",
         "delta": "CONTINUOUS PAYLOAD = THERMAL & CHARGE TEST",
         "ring_percent": 76,
-        "subline": "Backdrop scrim keeps telemetry 100% crisp over your clip"
+        "subline": "Rapid foot-dock swap cycles vs continuous 8-hour factory shifts"
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "riser",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "agent-swarm-orch"
     },
     {
       "id": "s10-verdict",
@@ -487,16 +494,17 @@
         "highlight_words": "unscripted ball recovery",
         "caveat": "Assessment based on Dec 31, 2026 uncut press releases; independent factory throughput remains unverified."
       },
-      "engine": "remotion",
+      "engine": "explainer_stage",
       "sfx_events": [
         {
           "t": 0.08,
           "sfx": "radar_ping",
           "gain": 0.72
         }
-      ]
+      ],
+      "style_id": "editorial-stage-pro"
     }
   ],
-  "render_engine": "hybrid",
+  "render_engine": "explainer_stage",
   "bgm_style": "editorial_pulse"
 }

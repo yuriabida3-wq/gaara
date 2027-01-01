@@ -46,7 +46,8 @@ function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   const timings = JSON.parse(fs.readFileSync(path.join(audioDir, 'timings.json'), 'utf-8'));
-  const voiceMaster = path.join(audioDir, 'voice_master.wav');
+  const foleyMaster = path.join(audioDir, 'master_foley.wav');
+  const voiceMaster = fs.existsSync(foleyMaster) ? foleyMaster : path.join(audioDir, 'voice_master.wav');
   const sfxDir = path.join(audioDir, 'sfx');
 
   const mp4Files = episode.scenes.map((scene, idx) => {
