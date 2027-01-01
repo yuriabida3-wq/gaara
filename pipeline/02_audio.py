@@ -265,7 +265,7 @@ def _synth_gemini_attempts(
                                 wf.setsampwidth(2)
                                 wf.setframerate(24000)
                                 wf.writeframes(raw_audio)
-                        return cand_model
+                        return cand_model, None
 
                 elif default_client is not None and types is not None:
                     # Standard models.generate_content path for gemini-2.5-flash-preview-tts
@@ -300,7 +300,7 @@ def _synth_gemini_attempts(
                                     wf.setframerate(24000)
                                     wf.writeframes(pcm)
                             if out_wav.stat().st_size > 1024:
-                                return cand_model
+                                return cand_model, None
             except HTTPError as http_err:
                 body = ""
                 try:

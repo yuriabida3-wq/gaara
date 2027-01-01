@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: ed3308d94213580d7c1eb1936a65bad6cfea6c13)#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 TechPulse Studio — Pipeline 02b: Smart Real-Footage Ingester & Transformative Slicer
 -----------------------------------------------------------------------------------
@@ -628,23 +628,27 @@ def main() -> None:
         cached_clip = cache_dir / f"{sid}_{aspect_tag}_{clip_hash}.mp4"
         out_clip = out_dir / f"{sid}_{aspect_tag}.mp4"
 
-        if cached_clip.exists():
-            shutil.copy2(cached_clip, out_clip)
-            info = ffprobe_info(out_clip)
-            meta = {
-                "local_file": out_clip.name,
-                "start_sec": round(start_sec, 2),
-                "end_sec": round(end_sec, 2),
-                "duration": round(info["duration"], 2),
-                "muted": muted,
-                "crop_focus": crop_focus,
-            }
-            print(f"[footage] Cache hit: {out_clip.name}")
-        else:
-            meta = slice_clip(src_path, cached_clip, start_sec, end_sec, args.aspect, muted, crop_focus)
-            shutil.copy2(cached_clip, out_clip)
-            meta["local_file"] = out_clip.name
-            print(f"[footage] Sliced {sid}: {start_sec:.2f}s->{end_sec:.2f}s ({display_mode}, muted={muted}, crop={crop_focus})")
+        try:
+            if cached_clip.exists():
+                shutil.copy2(cached_clip, out_clip)
+                info = ffprobe_info(out_clip)
+                meta = {
+                    "local_file": out_clip.name,
+                    "start_sec": round(start_sec, 2),
+                    "end_sec": round(end_sec, 2),
+                    "duration": round(info["duration"], 2),
+                    "muted": muted,
+                    "crop_focus": crop_focus,
+                }
+                print(f"[footage] Cache hit: {out_clip.name}")
+            else:
+                meta = slice_clip(src_path, cached_clip, start_sec, end_sec, args.aspect, muted, crop_focus)
+                shutil.copy2(cached_clip, out_clip)
+                meta["local_file"] = out_clip.name
+                print(f"[footage] Sliced {sid}: {start_sec:.2f}s->{end_sec:.2f}s ({display_mode}, muted={muted}, crop={crop_focus})")
+        except Exception as exc:
+            print(f"[footage] ERROR: Could not slice scene {sid}: {exc}", file=sys.stderr)
+            continue
 
         manifest_scenes[sid] = {
             **meta,
@@ -657,6 +661,11 @@ def main() -> None:
 
     manifest_path.write_text(json.dumps({"aspect": args.aspect, "scenes": manifest_scenes}, indent=2), "utf-8")
     print(f"[footage] Manifest ready with {len(manifest_scenes)} sliced clip(s): {manifest_path}")
+    if not manifest_scenes:
+        raise SystemExit(
+            f"[footage] ERROR: No footage clips were made for {ep_path} "
+            f"(mode={args.mode}, aspect={args.aspect}). Check clip entries, source files, and FFmpeg output."
+        )
 
 
 if __name__ == "__main__":

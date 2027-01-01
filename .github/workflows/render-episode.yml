@@ -173,9 +173,9 @@ jobs:
       - name: Slice transformative real-footage clips per target aspect (PySceneDetect + Gemini EDL + FFmpeg)
         if: inputs.footage_mode != 'off'
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY: ${{ inputs.footage_mode == 'auto' && secrets.GEMINI_API_KEY || '' }}
         run: |
-          if [ -n "$(find "episodes/${{ inputs.episode_id }}" -maxdepth 3 \( -iname "*.mp4" -o -iname "*.mov" -o -iname "*.webm" -o -iname "*.m4v" \) 2>/dev/null)" ]; then
+          if [ "${{ inputs.footage_mode }}" = "auto" ] && [ -n "$(find "episodes/${{ inputs.episode_id }}" -maxdepth 3 \( -iname "*.mp4" -o -iname "*.mov" -o -iname "*.webm" -o -iname "*.m4v" \) 2>/dev/null)" ]; then
             pip install --upgrade "scenedetect[opencv-headless]" || echo "warn: scenedetect install skipped, using FFmpeg fallback"
           fi
           ASPECT_LIST=$([ "${{ inputs.aspect }}" = "both" ] && echo "16:9 9:16" || echo "${{ inputs.aspect }}")
@@ -186,7 +186,7 @@ jobs:
               --out "out/footage_${TAG}" \
               --aspect "$ASP" \
               --mode "${{ inputs.footage_mode || 'auto' }}" \
-              --cache ".cache/footage" || true
+              --cache ".cache/footage"
           done
 
       - name: Upload sliced footage clips (1-day retention)
@@ -196,7 +196,7 @@ jobs:
           name: footage-${{ inputs.episode_id }}
           path: out/footage_*
           retention-days: 1
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: Generate continuous voice master + exact word timings + procedural SFX
         env:
