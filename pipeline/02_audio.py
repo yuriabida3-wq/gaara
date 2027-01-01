@@ -3,7 +3,8 @@
 TechPulse Studio — Pipeline 02: Human-Cadence Audio Master + Procedural SFX
 Primary TTS:  Gemini TTS (default: gemini-3.8-flash-tts, Charon voice) via v1beta
               Interactions API (Voice Design + subtle <breath> micro-pauses), SHA-256
-              cached, automatic cascade -> gemini-3.8-flash-lite-tts -> gemini-2.5-flash-preview-tts.
+              cached, 60s total scene limit, automatic cascade -> gemini-3.8-flash-lite-tts
+              -> gemini-2.5-flash-preview-tts.
 Fallback 1:   edge-tts >= 7.4.3 (en-US-AndrewMultilingualNeural at calm -3% cadence;
               CRITICAL: <=7.2.8 fails with HTTP 403 Sec-MS-GEC v2) + empty-MP3 guard.
 Fallback 2:   Optional local Kokoro-82M (kokoro-onnx) if KOKORO_MODEL_PATH + KOKORO_VOICES_PATH exist.
@@ -19,6 +20,7 @@ import argparse
 import base64
 import hashlib
 import json
+import multiprocessing
 import os
 import re
 import subprocess
@@ -29,7 +31,9 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-AUDIO_PIPELINE_REV = "v3-human-38"
+AUDIO_PIPELINE_REV = "v4-human-38"
+GEMINI_SCENE_TIMEOUT = 60
+GEMINI_TIMEOUT_RESERVE = 0.5
 
 HUMAN_BASE_STYLE = (
     "Natural human creator speaking calmly and thoughtfully close to a studio microphone — "
@@ -103,6 +107,11 @@ def build_voice_style(scene_style: str) -> str:
     return f"{HUMAN_BASE_STYLE}. Beat direction: {extra}"
 
 
+def _redact_gemini_key(value: str) -> str:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    return value.replace(api_key, "[redacted]") if api_key else value
+
+
 def generate_sfx(sfx_dir: Path):
     sfx_dir.mkdir(parents=True, exist_ok=True)
     specs = {
@@ -174,10 +183,12 @@ def _post_v1beta_interaction(api_key: str, payload: dict) -> bytes | None:
     return base64.b64decode(b64) if b64 else None
 
 
-def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: str) -> str | None:
+def _synth_gemini_attempts(
+    text: str, style: str, out_wav: Path, model_name: str, voice: str
+) -> tuple[str | None, str | None]:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
-        return None
+        return None, "GEMINI_API_KEY is not set"
 
     try:
         from google import genai
@@ -188,7 +199,7 @@ def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: s
 
     spoken = clean_for_spoken_words(text)
     if not spoken:
-        return None
+        return None, "scene has no spoken text"
 
     voice_style = build_voice_style(style)
     candidates = []
@@ -211,6 +222,7 @@ def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: s
             v1beta_client = genai.Client(api_key=api_key)
         default_client = genai.Client(api_key=api_key)
 
+    last_error = "all Gemini models failed"
     for cand_model in candidates:
         cand_text = inject_natural_breaths(spoken) if cand_model == "gemini-3.8-flash-tts" else spoken
         for attempt in range(3):
@@ -290,28 +302,79 @@ def synth_gemini(text: str, style: str, out_wav: Path, model_name: str, voice: s
                             if out_wav.stat().st_size > 1024:
                                 return cand_model
             except HTTPError as http_err:
-                body_txt = ""
+                body = ""
                 try:
-                    body_txt = http_err.read().decode("utf-8", errors="ignore")[:180]
+                    body = http_err.read().decode("utf-8", errors="ignore")
                 except Exception:
                     pass
-                if http_err.code == 429:
-                    wait = 2 ** (attempt + 1)
-                    print(f"[audio] Gemini {cand_model} 429, retrying in {wait}s...", file=sys.stderr)
-                    time.sleep(wait)
-                    continue
+                if http_err.code == 429 or "RESOURCE_EXHAUSTED" in body:
+                    return None, f"Gemini {cand_model} returned HTTP {http_err.code} / RESOURCE_EXHAUSTED"
+                body_txt = _redact_gemini_key(body[:180])
+                last_error = f"Gemini {cand_model} returned HTTP {http_err.code}"
                 print(f"[audio] Gemini REST error ({cand_model} {http_err.code}): {body_txt}", file=sys.stderr)
                 break
             except (URLError, Exception) as exc:
                 err_s = str(exc)
                 if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
-                    wait = 2 ** (attempt + 1)
-                    print(f"[audio] Gemini 429 rate limit ({cand_model}), retrying in {wait}s...", file=sys.stderr)
-                    time.sleep(wait)
-                    continue
-                print(f"[audio] Gemini TTS error ({cand_model}): {exc}", file=sys.stderr)
+                    return None, f"Gemini {cand_model} returned 429 / RESOURCE_EXHAUSTED"
+                safe_error = _redact_gemini_key(str(exc))
+                last_error = f"Gemini {cand_model} failed: {safe_error}"
+                print(f"[audio] Gemini TTS error ({cand_model}): {safe_error}", file=sys.stderr)
                 break
-    return None
+    return None, last_error
+
+
+def _gemini_process(text: str, style: str, out_path: str, model_name: str, voice: str, result):
+    try:
+        result.send(_synth_gemini_attempts(text, style, Path(out_path), model_name, voice))
+    except BaseException as exc:
+        result.send((None, f"Gemini failed: {type(exc).__name__}"))
+    finally:
+        result.close()
+
+
+def synth_gemini(
+    text: str, style: str, out_wav: Path, model_name: str, voice: str
+) -> tuple[str | None, str | None]:
+    if not os.environ.get("GEMINI_API_KEY", "").strip():
+        return None, "GEMINI_API_KEY is not set"
+
+    ctx = multiprocessing.get_context("spawn")
+    receive, send = ctx.Pipe(duplex=False)
+    process = ctx.Process(
+        target=_gemini_process,
+        args=(text, style, str(out_wav), model_name, voice, send),
+        daemon=True,
+    )
+    started = time.monotonic()
+    try:
+        process.start()
+    except Exception as exc:
+        receive.close()
+        send.close()
+        return None, f"Gemini worker could not start: {type(exc).__name__}"
+    send.close()
+    process.join(max(
+        0,
+        GEMINI_SCENE_TIMEOUT - GEMINI_TIMEOUT_RESERVE - (time.monotonic() - started),
+    ))
+    if process.is_alive():
+        process.terminate()
+        process.join(0.2)
+        if process.is_alive():
+            process.kill()
+            process.join(0.1)
+        receive.close()
+        return None, f"Gemini exceeded the {GEMINI_SCENE_TIMEOUT}-second scene limit"
+    if receive.poll(0.2):
+        try:
+            result = receive.recv()
+        except (EOFError, OSError):
+            result = (None, "Gemini worker exited without a result")
+        receive.close()
+        return result
+    receive.close()
+    return None, "Gemini worker exited without a result"
 
 
 def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewMultilingualNeural") -> tuple[bool, list[dict]]:
@@ -508,6 +571,113 @@ def main():
 
     generate_sfx(sfx_dir)
 
+    audio_jobs = []
+    edge_mode = False
+    fallback_reason = ""
+    for scene in episode["scenes"]:
+        text = (scene.get("narration") or "").strip()
+        style = (scene.get("voice_style") or "").strip()
+        cache_key = hashlib.sha256(
+            f"{AUDIO_PIPELINE_REV}|{args.model}|{args.voice}|{style}|{text}".encode("utf-8")
+        ).hexdigest()[:20]
+        cached_wav = cache_dir / f"{cache_key}.wav"
+        cached_words_file = cache_dir / f"{cache_key}.words.json"
+        engine_file = cache_dir / f"{cache_key}.engine.json"
+        provider = ""
+        scene_fallback_reason = ""
+
+        if cached_wav.exists() and cached_wav.stat().st_size >= 2048 and engine_file.exists():
+            try:
+                cached_engine = json.loads(engine_file.read_text(encoding="utf-8"))
+                if isinstance(cached_engine, dict):
+                    provider = cached_engine.get("provider", "")
+                    scene_fallback_reason = cached_engine.get("fallback_reason", "")
+                if not isinstance(provider, str):
+                    provider = ""
+                if not isinstance(scene_fallback_reason, str):
+                    scene_fallback_reason = ""
+            except (OSError, json.JSONDecodeError):
+                provider = ""
+
+        if provider == "edge-tts":
+            edge_mode = True
+            fallback_reason = fallback_reason or scene_fallback_reason or "cached edge-tts audio requires a uniform voice"
+        elif not provider and text and not edge_mode:
+            used_gemini, reason = synth_gemini(text, style, cached_wav, args.model, args.voice)
+            if used_gemini:
+                provider = f"gemini:{used_gemini}"
+            else:
+                edge_mode = True
+                fallback_reason = reason or "Gemini failed"
+                scene_fallback_reason = fallback_reason
+        elif not provider and not text:
+            provider = "silence"
+
+        audio_jobs.append({
+            "text": text,
+            "style": style,
+            "cached_wav": cached_wav,
+            "cached_words_file": cached_words_file,
+            "engine_file": engine_file,
+            "provider": provider,
+            "fallback_reason": scene_fallback_reason,
+        })
+
+    if edge_mode and all(
+        not job["text"] or job["provider"] == "edge-tts"
+        for job in audio_jobs
+    ):
+        edge_mode = False
+
+    if edge_mode:
+        for idx, job in enumerate(audio_jobs):
+            text = job["text"]
+            cached_wav = job["cached_wav"]
+            job["cached_words_file"].unlink(missing_ok=True)
+            provider = "silence"
+            rel_words: list[dict] = []
+            if text:
+                ok_edge, rel_words = synth_edge_tts(text, cached_wav)
+                if ok_edge:
+                    provider = "edge-tts"
+                else:
+                    raise RuntimeError(
+                        f"edge-tts failed for scene {episode['scenes'][idx]['id']} after Gemini fallback"
+                    )
+            if provider == "silence":
+                min_dur = float(episode["scenes"][idx].get("duration_sec") or 4.0)
+                run([
+                    "ffmpeg", "-y", "-f", "lavfi",
+                    "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
+                    str(cached_wav),
+                ])
+            job["provider"] = provider
+            job["fallback_reason"] = fallback_reason
+            if rel_words:
+                job["cached_words_file"].write_text(json.dumps(rel_words), encoding="utf-8")
+            job["engine_file"].write_text(
+                json.dumps({"provider": provider, "fallback_reason": fallback_reason}),
+                encoding="utf-8",
+            )
+    else:
+        for idx, job in enumerate(audio_jobs):
+            if not job["provider"]:
+                job["provider"] = "silence"
+            job["engine_file"].write_text(
+                json.dumps({
+                    "provider": job["provider"],
+                    "fallback_reason": job["fallback_reason"],
+                }),
+                encoding="utf-8",
+            )
+            if job["provider"] == "silence":
+                min_dur = float(episode["scenes"][idx].get("duration_sec") or 4.0)
+                run([
+                    "ffmpeg", "-y", "-f", "lavfi",
+                    "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
+                    str(job["cached_wav"]),
+                ])
+
     concat_list = []
     timings = []
     cursor = 0.0
@@ -518,41 +688,13 @@ def main():
         style = (scene.get("voice_style") or "").strip()
         min_dur = float(scene.get("duration_sec") or 4.0)
 
-        cache_key = hashlib.sha256(
-            f"{AUDIO_PIPELINE_REV}|{args.model}|{args.voice}|{style}|{text}".encode("utf-8")
-        ).hexdigest()[:20]
-        cached_wav = cache_dir / f"{cache_key}.wav"
-        cached_words_file = cache_dir / f"{cache_key}.words.json"
-        provider = "cache"
+        job = audio_jobs[idx]
+        cached_wav = job["cached_wav"]
+        cached_words_file = job["cached_words_file"]
+        provider = job["provider"]
         rel_words: list[dict] = []
 
-        if not cached_wav.exists() or cached_wav.stat().st_size < 2048:
-            used_gemini = synth_gemini(text, style, cached_wav, args.model, args.voice) if text else None
-            if used_gemini:
-                provider = f"gemini:{used_gemini}"
-                time.sleep(0.4)
-            elif text and args.edge_fallback:
-                ok_edge, rel_words = synth_edge_tts(text, cached_wav)
-                if ok_edge:
-                    provider = "edge-tts"
-                    if rel_words:
-                        cached_words_file.write_text(json.dumps(rel_words), encoding="utf-8")
-                elif text and synth_kokoro(text, cached_wav):
-                    provider = "kokoro-82m"
-                else:
-                    provider = "silence"
-            elif text and synth_kokoro(text, cached_wav):
-                provider = "kokoro-82m"
-            else:
-                provider = "silence"
-
-            if provider == "silence":
-                run([
-                    "ffmpeg", "-y", "-f", "lavfi",
-                    "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
-                    str(cached_wav),
-                ])
-        elif cached_words_file.exists():
+        if cached_words_file.exists():
             try:
                 rel_words = json.loads(cached_words_file.read_text(encoding="utf-8"))
             except Exception:
@@ -611,7 +753,13 @@ def main():
             "words": words,
         })
         cursor += final_dur
-        print(f"[audio] {idx+1:02d}/{len(episode['scenes'])} {sid}: {final_dur:.2f}s ({provider}, {timing_source})")
+        voice_log = f"voice_engine={provider}"
+        if job["fallback_reason"]:
+            voice_log += f", fallback_reason={job['fallback_reason']}"
+        print(
+            f"[audio] {idx+1:02d}/{len(episode['scenes'])} {sid}: "
+            f"{final_dur:.2f}s ({provider}, {timing_source}; {voice_log})"
+        )
 
     list_file = out_dir / "concat_audio.txt"
     list_file.write_text(
