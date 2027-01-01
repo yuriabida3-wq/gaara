@@ -100,7 +100,7 @@ def main():
 
     episode = None
     last_err = None
-    for model in ("gemini-2.5-flash", "gemini-2.5-pro"):
+    for model in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
         try:
             episode = call_gemini(prompt, api_key, model)
             break
