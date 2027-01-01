@@ -112,7 +112,41 @@ function main() {
       mp4Files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n',
       'utf-8'
     );
-    runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+    const hasHybrid = episode.scenes.some((s) => s.engine === 'explainer_stage');
+    if (hasHybrid) {
+      const targetW = aspectTag === '9x16' ? 1080 : 1920;
+      const targetH = aspectTag === '9x16' ? 1920 : 1080;
+      const fInputs = [];
+      const normParts = [];
+      const concatRefs = [];
+      mp4Files.forEach((f, i) => {
+        fInputs.push('-i', f);
+        normParts.push(
+          `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v${i}]`
+        );
+        concatRefs.push(`[v${i}]`);
+      });
+      console.log(`[stitch] Normalizing mixed-engine chunks (${mp4Files.length} scenes) for clean concat.`);
+      runFfmpeg([
+        '-y',
+        ...fInputs,
+        '-filter_complex',
+        `${normParts.join(';')};${concatRefs.join('')}concat=n=${mp4Files.length}:v=1:a=0[vout]`,
+        '-map',
+        '[vout]',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '19',
+        '-pix_fmt',
+        'yuv420p',
+        silentVideo,
+      ]);
+    } else {
+      runFfmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', silentVideo]);
+    }
   }
 
   // 2. Mix ONE continuous voice master + timed studio micro-SFX

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'Episode folder name (optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
+        description: 'Episode folder name (optimus-hybrid-demo, optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
         required: true
-        default: 'optimus-vs-figure03'
+        default: 'optimus-hybrid-demo'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -328,10 +328,11 @@ jobs:
         with:
           path: |
             ~/.local/hyperframes
+            ~/.local/explainer
             ~/.npm
             ~/.cache/ms-playwright
             ~/.cache/hyperframes
-          key: hyperframes-cli-browser-${{ runner.os }}-v3
+          key: hyperframes-cli-browser-${{ runner.os }}-v4
 
       - name: Install cached HyperFrames CLI (avoids slow npx resolution per scene)
         run: |
@@ -343,6 +344,7 @@ jobs:
       - name: Render scene chunk (ExplainerStage or HyperFrames)
         env:
           HYPERFRAMES_NO_ORPHAN_CLEANUP: "1"
+          EXPLAINER_READY_TIMEOUT_MS: "45000"
         run: |
           HF_BIN="$HOME/.local/hyperframes/node_modules/.bin/hyperframes"
           ASPECT_TAG=$(echo "${{ matrix.aspect }}" | tr ':' 'x')
@@ -351,9 +353,27 @@ jobs:
           mkdir -p "out/chunks_${ASPECT_TAG}"
           OUT_FILE="$GITHUB_WORKSPACE/out/chunks_${ASPECT_TAG}/$(printf '%03d' ${{ matrix.scene.idx }})_${{ matrix.scene.id }}.mp4"
           if [ "${{ matrix.scene.engine }}" = "explainer_stage" ] && [ -n "${{ matrix.scene.style_id }}" ]; then
-            npm --prefix vendor/explainer-video install --no-audit --no-fund || true
+            if [ ! -d "$HOME/.local/explainer/node_modules/playwright-core" ] || [ ! -d "$HOME/.local/explainer/node_modules/three" ]; then
+              mkdir -p "$HOME/.local/explainer"
+              npm install --prefix "$HOME/.local/explainer" --no-audit --no-fund playwright-core three
+            fi
+            ln -sfn "$HOME/.local/explainer/node_modules" "$GITHUB_WORKSPACE/vendor/explainer-video/node_modules"
+            PW_BIN="$HOME/.local/explainer/node_modules/.bin/playwright-core"
+            if [ ! -d "$HOME/.cache/ms-playwright" ] || [ -z "$(find "$HOME/.cache/ms-playwright" -name chrome -o -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
+              "$PW_BIN" install chromium
+            fi
+            SCENE_DUR=$(node -e '
+              const fs = require("fs");
+              const t = JSON.parse(fs.readFileSync("out/audio/timings.json", "utf8"));
+              const ep = JSON.parse(fs.readFileSync("episodes/${{ inputs.episode_id }}/episode.json", "utf8"));
+              const idx = Number("${{ matrix.scene.idx }}");
+              const d = Number(t.scenes?.[idx]?.duration || ep.scenes?.[idx]?.duration_sec || 6);
+              console.log(Math.max(1.5, d).toFixed(3));
+            ')
+            echo "Rendering ExplainerStage scene ${{ matrix.scene.id }} (${{ matrix.scene.style_id }}) for ${SCENE_DUR}s @ ${FPS}fps (${{ matrix.aspect }})"
+            python3 -m pip install --quiet --break-system-packages numpy pillow || python3 -m pip install --quiet numpy pillow || true
             node vendor/explainer-video/core/render/readcheck.mjs "${{ matrix.scene.style_id }}" --aspect "${{ matrix.aspect }}" || echo "warn: readcheck reported notice"
-            node vendor/explainer-video/core/render/render-video.mjs "${{ matrix.scene.style_id }}" --aspect "${{ matrix.aspect }}" --fps "$FPS" --out "$OUT_FILE"
+            node vendor/explainer-video/core/render/render-video.mjs "${{ matrix.scene.style_id }}" --aspect "${{ matrix.aspect }}" --fps "$FPS" --duration "$SCENE_DUR" --out "$OUT_FILE"
           else
             "$HF_BIN" render \
               --composition "out/scene_${ASPECT_TAG}/index.html" \
