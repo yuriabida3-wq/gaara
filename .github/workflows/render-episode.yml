@@ -95,12 +95,12 @@ jobs:
             tts-${{ inputs.episode_id }}-
             tts-
 
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg & offline TTS fallback
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
 
-      - name: Install Python TTS stack (edge-tts>=7.4.3 + optional faster-whisper)
+      - name: Install Python TTS stack (google-genai + edge-tts>=7.4.3 + gTTS + optional faster-whisper)
         run: |
-          pip install --upgrade "edge-tts>=7.4.3" google-genai
+          pip install --upgrade google-genai "edge-tts>=7.4.3" gTTS
           if [ "${{ inputs.enable_whisper }}" = "true" ]; then
             pip install --upgrade faster-whisper
           fi
@@ -211,6 +211,7 @@ jobs:
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --out "out/audio" \
             --cache ".cache/tts"
+          python3 -c 'import json; d=json.load(open("out/audio/timings.json")); print("[audio-summary]", {"duration": d.get("total_duration"), "providers": d.get("providers_used"), "fallback_reason": d.get("fallback_reason")})'
           pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
           python3 pipeline/02d_mix_foley_bgm.py \
             "episodes/${{ inputs.episode_id }}/episode.json" \

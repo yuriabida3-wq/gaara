@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
 """
-TechPulse Studio — Pipeline 02: Human-Cadence Audio Master + Procedural SFX
-Primary TTS:  Gemini TTS (default: gemini-3.8-flash-tts, Charon voice) via v1beta
-              Interactions API (Voice Design + subtle <breath> micro-pauses), SHA-256
-              cached, 60s total scene limit, automatic cascade -> gemini-3.8-flash-lite-tts
-              -> gemini-2.5-flash-preview-tts.
-Fallback 1:   edge-tts >= 7.4.3 (en-US-AndrewMultilingualNeural at calm -3% cadence;
-              CRITICAL: <=7.2.8 fails with HTTP 403 Sec-MS-GEC v2) + empty-MP3 guard.
-Fallback 2:   Optional local Kokoro-82M (kokoro-onnx) if KOKORO_MODEL_PATH + KOKORO_VOICES_PATH exist.
-Fallback 3:   Deterministic silence track (so CI smoke tests never crash if no TTS keys are set).
+TechPulse Studio — Pipeline 02: Resilient Human-Cadence Audio Master + Procedural SFX
 
-Audio Mastering:
-  Each spoken chunk passes through a gentle broadcast voice chain (72Hz high-pass,
-  180Hz proximity warmth, 2.8kHz presence, 6.8kHz soft de-essing, light vocal
-  compression, and 15ms/40ms anti-click fades) with natural trailing breath room
-  before final -14 LUFS loudness normalization.
+Primary TTS (Gemini TTS, uniform studio voice across all scenes):
+  Tries candidate models in order (remembering the first working model and skipping
+  permanently broken 404/403 models across scenes to stay fast):
+    1. --model / GEMINI_TTS_MODEL (default: gemini-3.8-flash-tts)
+    2. gemini-3.8-flash-lite-tts   (v1beta Interactions API, SDK + pure REST)
+    3. gemini-2.5-flash-preview-tts (v1beta generateContent, SDK + pure REST)
+    4. gemini-2.5-pro-preview-tts   (v1beta generateContent, SDK + pure REST)
+  - Handles HTTP 429 / RESOURCE_EXHAUSTED with Retry-After + exponential backoff
+    AND still tries remaining Gemini models (each model has its own quota bucket).
+  - Strips <breath> / speech_metadata annotations automatically on HTTP 400 retry.
+  - Validates every returned clip is real audio (RIFF WAV or PCM) > 1024 bytes.
+
+Uniform Fallback Chain (never crashes CI on empty/0-byte edge-tts MP3s):
+  1. edge-tts (multi-voice cascade, WordBoundary -> plain text -> CLI fallback)
+  2. gTTS (Google Translate TTS over HTTPS; reliable on GitHub Actions Azure IPs)
+  3. Kokoro-82M (kokoro-onnx if KOKORO_MODEL_PATH + KOKORO_VOICES_PATH exist)
+  4. espeak-ng / espeak (offline Linux synth if installed)
+  5. Deterministic silence track (last-resort safeguard unless --strict-tts is passed)
+
+All cache writes are atomic (.tmp -> os.replace) and ffprobe-validated.
 """
 import argparse
 import base64
 import hashlib
 import json
-import multiprocessing
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -31,9 +38,9 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-AUDIO_PIPELINE_REV = "v4-human-38"
-GEMINI_SCENE_TIMEOUT = 60
-GEMINI_TIMEOUT_RESERVE = 0.5
+AUDIO_PIPELINE_REV = "v5-resilient-tts"
+GEMINI_HTTP_TIMEOUT = 32
+GEMINI_INTER_SCENE_PAUSE_SEC = 0.75
 
 HUMAN_BASE_STYLE = (
     "Natural human creator speaking calmly and thoughtfully close to a studio microphone — "
@@ -41,9 +48,17 @@ HUMAN_BASE_STYLE = (
     "zero radio-announcer stiffness or robotic cadence"
 )
 
+EDGE_VOICES = (
+    "en-US-AndrewMultilingualNeural",
+    "en-US-AndrewNeural",
+    "en-US-GuyNeural",
+    "en-US-ChristopherNeural",
+    "en-US-AriaNeural",
+)
 
-def run(cmd):
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+def run(cmd, check=True):
+    return subprocess.run(cmd, check=check, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -59,8 +74,45 @@ def ffprobe_duration(path: Path) -> float:
             str(path),
         ],
         text=True,
+        stderr=subprocess.DEVNULL,
     ).strip()
     return float(out)
+
+
+def is_valid_audio_file(path: Path, min_bytes: int = 1024, min_dur: float = 0.12) -> bool:
+    if not path.exists():
+        return False
+    try:
+        if path.stat().st_size < min_bytes:
+            return False
+        return ffprobe_duration(path) >= min_dur
+    except Exception:
+        return False
+
+
+def write_pcm_or_wav_atomic(raw_audio: bytes, dest_wav: Path, sample_rate: int = 24000) -> bool:
+    """Writes RIFF WAV or raw signed 16-bit mono PCM atomically to dest_wav."""
+    if not raw_audio or len(raw_audio) < 512:
+        return False
+    tmp = dest_wav.with_suffix(".tmp.wav")
+    try:
+        if raw_audio[:4] == b"RIFF":
+            tmp.write_bytes(raw_audio)
+        else:
+            with wave.open(str(tmp), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(raw_audio)
+        if not tmp.exists() or tmp.stat().st_size < 1024:
+            tmp.unlink(missing_ok=True)
+            return False
+        os.replace(str(tmp), str(dest_wav))
+        return True
+    except Exception as exc:
+        print(f"[audio] Failed writing WAV {dest_wav.name}: {exc}", file=sys.stderr)
+        tmp.unlink(missing_ok=True)
+        return False
 
 
 def clean_for_spoken_words(raw: str) -> str:
@@ -83,17 +135,15 @@ def clean_for_spoken_words(raw: str) -> str:
     t = re.sub(r"\bcm\b", "centimeters", t)
     t = re.sub(r"\bfps\b", "frames per second", t, flags=re.IGNORECASE)
     t = re.sub(r"~(\d+)", r"roughly \1", t)
-    # Turn hard dashes into natural breath punctuation
     t = re.sub(r"\s+[—–-]{1,2}\s+", "... ", t)
     return t
 
 
 def inject_natural_breaths(spoken: str) -> str:
-    """Insert 1 subtle <breath> cue on multi-sentence blocks for gemini-3.8-flash-tts."""
+    """Insert at most 1 subtle <breath> cue on multi-sentence blocks for gemini-3.8-flash-tts."""
     words = spoken.split()
     if len(words) < 12 or "<breath>" in spoken:
         return spoken
-    # Add at most one <breath> before a clear mid-line sentence transition
     parts = re.split(r"(?<=[.!?])\s+(?=[A-Z])", spoken, maxsplit=2)
     if len(parts) >= 2 and len(parts[0].split()) >= 4:
         return f"{parts[0]} <breath> {' '.join(parts[1:])}"
@@ -110,6 +160,545 @@ def build_voice_style(scene_style: str) -> str:
 def _redact_gemini_key(value: str) -> str:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     return value.replace(api_key, "[redacted]") if api_key else value
+
+
+def _extract_audio_bytes_from_body(body: dict) -> bytes | None:
+    b64 = (body.get("output_audio") or {}).get("data")
+    if not b64:
+        for step in body.get("steps") or []:
+            if step.get("type") == "model_output":
+                for item in step.get("content") or []:
+                    if item.get("type") == "audio" and item.get("data"):
+                        b64 = item["data"]
+                        break
+    if not b64:
+        for cand in body.get("candidates") or []:
+            for part in (cand.get("content") or {}).get("parts") or []:
+                inline = part.get("inlineData") or part.get("inline_data") or {}
+                if inline.get("data"):
+                    b64 = inline["data"]
+                    break
+    if not b64:
+        return None
+    if isinstance(b64, (bytes, bytearray)):
+        return bytes(b64)
+    return base64.b64decode(b64)
+
+
+def _post_v1beta_interaction(api_key: str, payload: dict) -> bytes | None:
+    req = Request(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+            "User-Agent": "aistudio-build",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=GEMINI_HTTP_TIMEOUT) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    return _extract_audio_bytes_from_body(body)
+
+
+def _post_v1beta_generate_content(api_key: str, model_name: str, prompt: str, voice: str) -> bytes | None:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice}
+                }
+            },
+        },
+    }
+    req = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+            "User-Agent": "aistudio-build",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=GEMINI_HTTP_TIMEOUT) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    return _extract_audio_bytes_from_body(body)
+
+
+def _parse_retry_after(err: Exception, default_sec: float) -> float:
+    if isinstance(err, HTTPError) and err.headers:
+        ra = err.headers.get("Retry-After")
+        if ra:
+            try:
+                return max(1.0, min(20.0, float(ra)))
+            except ValueError:
+                pass
+    m = re.search(r"retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s", str(err), re.IGNORECASE)
+    if m:
+        return max(1.0, min(20.0, float(m.group(1))))
+    return default_sec
+
+
+def _is_permanent_model_error(code: int | None, err_text: str) -> bool:
+    low = err_text.lower()
+    if code in (403, 404):
+        return True
+    return any(tok in low for tok in ("not_found", "not found", "api_key_invalid", "permission_denied", "is not supported"))
+
+
+def _is_rate_limit(code: int | None, err_text: str) -> bool:
+    if code in (429, 503):
+        return True
+    return any(tok in err_text for tok in ("429", "RESOURCE_EXHAUSTED", "quota", "UNAVAILABLE", "503"))
+
+
+def _is_daily_quota_exhausted(err_text: str) -> bool:
+    low = err_text.lower()
+    if any(tok in low for tok in ("per day", "per-day", "daily", "rpd", "requests_per_day")):
+        return True
+    # Match "retry in 12h..." or "retry in 45m..." where waiting in CI is futile
+    if re.search(r"retry\s+(?:in|after)\s+\d+\s*[hm]", low):
+        return True
+    return False
+
+
+def _synth_gemini_attempts(
+    text: str,
+    style: str,
+    out_wav: Path,
+    model_name: str,
+    voice: str,
+    *,
+    preferred_model: str | None = None,
+    dead_models: set[str] | None = None,
+    max_retries_per_model: int = 2,
+) -> tuple[str | None, str | None]:
+    """
+    Synthesizes speech via Gemini TTS across candidate models.
+    Returns (model_used, None) on success or (None, last_error) on failure.
+    Preserves exact backward-compatible signature for unit tests.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None, "GEMINI_API_KEY is not set"
+
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return None, "scene has no spoken text"
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        genai = None
+        types = None
+
+    voice_style = build_voice_style(style)
+    raw_order = (
+        preferred_model,
+        model_name,
+        "gemini-3.8-flash-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+    )
+    candidates = []
+    for m in raw_order:
+        if m and m not in candidates and (dead_models is None or m not in dead_models):
+            candidates.append(m)
+
+    if not candidates:
+        return None, "all Gemini TTS models were marked unavailable on earlier scenes"
+
+    v1beta_client = None
+    default_client = None
+    if genai is not None and types is not None:
+        try:
+            v1beta_client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    api_version="v1beta",
+                    headers={"User-Agent": "aistudio-build"},
+                ),
+            )
+        except Exception:
+            v1beta_client = None
+        try:
+            default_client = genai.Client(api_key=api_key)
+        except Exception:
+            default_client = None
+
+    last_error = "all Gemini models failed"
+
+    for cand_model in candidates:
+        is_38 = cand_model.startswith("gemini-3.8-")
+        # Build text/payload variants: rich (<breath> + speech_metadata) then clean plain text if HTTP 400
+        variants = []
+        if is_38:
+            rich_text = inject_natural_breaths(spoken) if cand_model == "gemini-3.8-flash-tts" else spoken
+            variants.append((rich_text, True))
+            if rich_text != spoken:
+                variants.append((spoken, True))
+            variants.append((spoken, False))
+        else:
+            variants.append((spoken, True))
+
+        variant_idx = 0
+        rate_retries = 0
+        while variant_idx < len(variants):
+            cand_text, use_style_meta = variants[variant_idx]
+            try:
+                raw_audio: bytes | None = None
+                if is_38:
+                    block = {"type": "text", "text": cand_text}
+                    if use_style_meta:
+                        block["annotations"] = [{"type": "speech_metadata", "style": voice_style}]
+                    payload = {
+                        "model": cand_model,
+                        "input": [block],
+                        "response_format": {"type": "audio"},
+                        "generation_config": {"speech_config": [{"language": "en-US", "voice": voice}]},
+                        "store": False,
+                    }
+                    if v1beta_client is not None and hasattr(v1beta_client, "interactions"):
+                        try:
+                            inter = v1beta_client.interactions.create(**payload)
+                            audio = getattr(inter, "output_audio", None)
+                            if audio and getattr(audio, "data", None):
+                                d = audio.data
+                                raw_audio = d if isinstance(d, (bytes, bytearray)) else base64.b64decode(d)
+                        except Exception as sdk_exc:
+                            if _is_rate_limit(None, str(sdk_exc)) or _is_permanent_model_error(None, str(sdk_exc)):
+                                raise
+                            print(f"[audio] SDK interactions fallback to REST ({cand_model}): {_redact_gemini_key(str(sdk_exc))[:160]}", file=sys.stderr)
+                            raw_audio = _post_v1beta_interaction(api_key, payload)
+                    else:
+                        raw_audio = _post_v1beta_interaction(api_key, payload)
+                else:
+                    prompt = (
+                        f"Read aloud naturally in this voice — {voice_style}:\n\n{cand_text}"
+                        if use_style_meta
+                        else cand_text
+                    )
+                    if default_client is not None and types is not None:
+                        try:
+                            resp = default_client.models.generate_content(
+                                model=cand_model,
+                                contents=prompt,
+                                config=types.GenerateContentConfig(
+                                    response_modalities=["AUDIO"],
+                                    speech_config=types.SpeechConfig(
+                                        voice_config=types.VoiceConfig(
+                                            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                                        )
+                                    ),
+                                ),
+                            )
+                            parts = resp.candidates[0].content.parts
+                            for p in parts:
+                                inline = getattr(p, "inline_data", None)
+                                if inline and inline.data:
+                                    raw_audio = (
+                                        bytes(inline.data)
+                                        if isinstance(inline.data, (bytes, bytearray))
+                                        else base64.b64decode(inline.data)
+                                    )
+                                    break
+                        except Exception as sdk_exc:
+                            if _is_rate_limit(None, str(sdk_exc)) or _is_permanent_model_error(None, str(sdk_exc)):
+                                raise
+                            print(f"[audio] SDK generate_content fallback to REST ({cand_model}): {_redact_gemini_key(str(sdk_exc))[:160]}", file=sys.stderr)
+                            raw_audio = _post_v1beta_generate_content(api_key, cand_model, prompt, voice)
+                    else:
+                        raw_audio = _post_v1beta_generate_content(api_key, cand_model, prompt, voice)
+
+                if raw_audio and write_pcm_or_wav_atomic(raw_audio, out_wav, sample_rate=24000):
+                    return cand_model, None
+
+                last_error = f"Gemini {cand_model} returned empty/short audio"
+                print(f"[audio] {last_error} (variant {variant_idx + 1})", file=sys.stderr)
+                variant_idx += 1
+
+            except HTTPError as http_err:
+                body = ""
+                try:
+                    body = http_err.read().decode("utf-8", errors="ignore")
+                except Exception:
+                    pass
+                safe_body = _redact_gemini_key(body[:220]).replace("\n", " ")
+                print(f"[audio] Gemini HTTP {http_err.code} ({cand_model}): {safe_body}", file=sys.stderr)
+                last_error = f"Gemini {cand_model} returned HTTP {http_err.code}"
+                if http_err.code == 400 and variant_idx + 1 < len(variants):
+                    variant_idx += 1
+                    continue
+                if _is_permanent_model_error(http_err.code, safe_body):
+                    if dead_models is not None:
+                        dead_models.add(cand_model)
+                    if "API_KEY_INVALID" in safe_body or http_err.code == 403:
+                        # Invalid API key won't succeed on any other model either
+                        if dead_models is not None:
+                            dead_models.update(candidates)
+                        return None, f"{last_error}: check GEMINI_API_KEY secret"
+                    break
+                if _is_rate_limit(http_err.code, safe_body):
+                    if _is_daily_quota_exhausted(safe_body):
+                        print(f"[audio] Daily quota exhausted on {cand_model}; skipping it for remaining scenes.", file=sys.stderr)
+                        if dead_models is not None:
+                            dead_models.add(cand_model)
+                        break
+                    if rate_retries < max_retries_per_model:
+                        delay = _parse_retry_after(http_err, 2.5 * (rate_retries + 1))
+                        rate_retries += 1
+                        print(f"[audio] Rate limit on {cand_model}, retrying in {delay:.1f}s ({rate_retries}/{max_retries_per_model})", file=sys.stderr)
+                        time.sleep(delay)
+                        continue
+                # Move on to next candidate model (independent quota bucket!)
+                break
+
+            except (URLError, TimeoutError, Exception) as exc:
+                safe_err = _redact_gemini_key(str(exc))[:220].replace("\n", " ")
+                last_error = f"Gemini {cand_model} failed: {safe_err}"
+                print(f"[audio] Gemini TTS error ({cand_model}): {safe_err}", file=sys.stderr)
+                if _is_permanent_model_error(None, safe_err):
+                    if dead_models is not None:
+                        dead_models.add(cand_model)
+                    if "api_key_invalid" in safe_err.lower() or "permission_denied" in safe_err.lower():
+                        if dead_models is not None:
+                            dead_models.update(candidates)
+                        return None, last_error
+                    break
+                if _is_rate_limit(None, safe_err):
+                    if _is_daily_quota_exhausted(safe_err):
+                        print(f"[audio] Daily quota exhausted on {cand_model}; skipping it for remaining scenes.", file=sys.stderr)
+                        if dead_models is not None:
+                            dead_models.add(cand_model)
+                        break
+                    if rate_retries < max_retries_per_model:
+                        delay = _parse_retry_after(exc, 2.5 * (rate_retries + 1))
+                        rate_retries += 1
+                        print(f"[audio] Transient/429 on {cand_model}, retrying in {delay:.1f}s ({rate_retries}/{max_retries_per_model})", file=sys.stderr)
+                        time.sleep(delay)
+                        continue
+                if "400" in safe_err and variant_idx + 1 < len(variants):
+                    variant_idx += 1
+                    continue
+                break
+
+    return None, last_error
+
+
+def synth_gemini(
+    text: str,
+    style: str,
+    out_wav: Path,
+    model_name: str,
+    voice: str,
+    preferred_model: str | None = None,
+    dead_models: set[str] | None = None,
+) -> tuple[str | None, str | None]:
+    return _synth_gemini_attempts(
+        text,
+        style,
+        out_wav,
+        model_name,
+        voice,
+        preferred_model=preferred_model,
+        dead_models=dead_models,
+    )
+
+
+def synth_edge_tts(
+    text: str,
+    out_wav: Path,
+    voice: str = "en-US-AndrewMultilingualNeural",
+) -> tuple[bool, list[dict]]:
+    """Resilient edge-tts: multi-voice cascade + WordBoundary->plain retry + CLI fallback."""
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return False, []
+
+    tmp_mp3 = out_wav.with_suffix(".edge.mp3")
+    tmp_wav = out_wav.with_suffix(".edge.tmp.wav")
+    voices = []
+    for v in (voice, *EDGE_VOICES):
+        if v and v not in voices:
+            voices.append(v)
+
+    try:
+        import asyncio
+        import edge_tts
+    except ImportError:
+        edge_tts = None
+        asyncio = None
+
+    last_err = ""
+    if edge_tts is not None and asyncio is not None:
+        async def _run_edge(selected_voice: str, use_prosody: bool, use_boundary: bool):
+            kwargs = {}
+            if use_prosody:
+                kwargs["rate"] = "-3%"
+            if use_boundary:
+                kwargs["boundary"] = "WordBoundary"
+            comm = edge_tts.Communicate(spoken, selected_voice, **kwargs)
+            audio_buf = bytearray()
+            local_words: list[dict] = []
+            async for chunk in comm.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    audio_buf.extend(chunk["data"])
+                elif ctype == "WordBoundary":
+                    w_start = float(chunk.get("offset", 0)) / 10_000_000.0
+                    w_dur = float(chunk.get("duration", 0)) / 10_000_000.0
+                    w_txt = str(chunk.get("text") or "").strip()
+                    if w_txt:
+                        local_words.append({
+                            "word": w_txt,
+                            "start": round(w_start, 3),
+                            "end": round(w_start + max(0.04, w_dur), 3),
+                        })
+            return bytes(audio_buf), local_words
+
+        for edge_voice in voices:
+            for (use_prosody, use_boundary) in ((True, True), (False, False)):
+                try:
+                    data, local_words = asyncio.run(_run_edge(edge_voice, use_prosody, use_boundary))
+                    if len(data) >= 1500:
+                        tmp_mp3.write_bytes(data)
+                        run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(tmp_wav)])
+                        tmp_mp3.unlink(missing_ok=True)
+                        if is_valid_audio_file(tmp_wav):
+                            os.replace(str(tmp_wav), str(out_wav))
+                            return True, local_words
+                    last_err = f"{edge_voice} returned {len(data)} bytes"
+                except TypeError as exc:
+                    last_err = str(exc)
+                    # Older edge-tts without boundary kwarg: retry plain immediately
+                    if use_boundary:
+                        continue
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__}: {exc}"
+                    if "403" in last_err:
+                        print(f"[audio] edge-tts HTTP 403 ({edge_voice}): {last_err[:160]}", file=sys.stderr)
+                        tmp_mp3.unlink(missing_ok=True)
+                        tmp_wav.unlink(missing_ok=True)
+                        return False, []
+                    print(f"[audio] edge-tts retry ({edge_voice}, prosody={use_prosody}): {last_err[:140]}", file=sys.stderr)
+            time.sleep(0.35)
+
+    # CLI fallback (handles edge-tts binary differences)
+    edge_bin = shutil.which("edge-tts")
+    if edge_bin:
+        for edge_voice in voices[:2]:
+            try:
+                tmp_mp3.unlink(missing_ok=True)
+                run([edge_bin, "--voice", edge_voice, "--text", spoken, "--write-media", str(tmp_mp3)])
+                if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
+                    run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(tmp_wav)])
+                    tmp_mp3.unlink(missing_ok=True)
+                    if is_valid_audio_file(tmp_wav):
+                        os.replace(str(tmp_wav), str(out_wav))
+                        return True, []
+            except Exception as exc:
+                last_err = f"edge-tts CLI ({edge_voice}): {exc}"
+
+    tmp_mp3.unlink(missing_ok=True)
+    tmp_wav.unlink(missing_ok=True)
+    print(f"[audio] edge-tts exhausted all voices ({last_err or 'empty response'})", file=sys.stderr)
+    return False, []
+
+
+def synth_gtts(text: str, out_wav: Path, lang: str = "en") -> bool:
+    """Reliable HTTPS fallback via gTTS when both Gemini and Microsoft edge-tts fail on CI."""
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return False
+    try:
+        from gtts import gTTS
+    except ImportError:
+        return False
+    tmp_mp3 = out_wav.with_suffix(".gtts.mp3")
+    tmp_wav = out_wav.with_suffix(".gtts.tmp.wav")
+    try:
+        gTTS(text=spoken, lang=lang, slow=False).save(str(tmp_mp3))
+        if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 1000:
+            tmp_mp3.unlink(missing_ok=True)
+            return False
+        run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(tmp_wav)])
+        tmp_mp3.unlink(missing_ok=True)
+        if is_valid_audio_file(tmp_wav):
+            os.replace(str(tmp_wav), str(out_wav))
+            return True
+    except Exception as exc:
+        print(f"[audio] gTTS fallback error: {exc}", file=sys.stderr)
+    finally:
+        tmp_mp3.unlink(missing_ok=True)
+        tmp_wav.unlink(missing_ok=True)
+    return False
+
+
+def synth_kokoro(text: str, out_wav: Path) -> bool:
+    model_path = os.environ.get("KOKORO_MODEL_PATH", "")
+    voices_path = os.environ.get("KOKORO_VOICES_PATH", "")
+    if not (model_path and voices_path and Path(model_path).exists() and Path(voices_path).exists()):
+        return False
+    tmp_wav = out_wav.with_suffix(".kokoro.tmp.wav")
+    try:
+        import soundfile as sf
+        from kokoro_onnx import Kokoro
+
+        kokoro = Kokoro(model_path, voices_path)
+        samples, sr = kokoro.create(clean_for_spoken_words(text), voice="am_fenrir", speed=0.98, lang="en-us")
+        sf.write(str(tmp_wav), samples, sr)
+        if is_valid_audio_file(tmp_wav):
+            os.replace(str(tmp_wav), str(out_wav))
+            return True
+    except Exception as exc:
+        print(f"[audio] Kokoro-82M fallback error: {exc}", file=sys.stderr)
+    finally:
+        tmp_wav.unlink(missing_ok=True)
+    return False
+
+
+def synth_espeak(text: str, out_wav: Path) -> bool:
+    """Offline Linux fallback (espeak-ng / espeak) — guarantees real speech even with zero network."""
+    spoken = clean_for_spoken_words(text)
+    if not spoken:
+        return False
+    bin_path = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not bin_path:
+        return False
+    raw_wav = out_wav.with_suffix(".espeak.raw.wav")
+    tmp_wav = out_wav.with_suffix(".espeak.tmp.wav")
+    try:
+        run([bin_path, "-v", "en-us", "-s", "158", "-w", str(raw_wav), spoken])
+        if raw_wav.exists() and raw_wav.stat().st_size > 1000:
+            run(["ffmpeg", "-y", "-i", str(raw_wav), "-ar", "48000", "-ac", "2", str(tmp_wav)])
+            raw_wav.unlink(missing_ok=True)
+            if is_valid_audio_file(tmp_wav):
+                os.replace(str(tmp_wav), str(out_wav))
+                return True
+    except Exception as exc:
+        print(f"[audio] espeak fallback error: {exc}", file=sys.stderr)
+    finally:
+        raw_wav.unlink(missing_ok=True)
+        tmp_wav.unlink(missing_ok=True)
+    return False
+
+
+def synth_fallback_with_provider(provider_name: str, text: str, out_wav: Path) -> tuple[bool, list[dict]]:
+    if provider_name == "edge-tts":
+        return synth_edge_tts(text, out_wav)
+    if provider_name == "gtts":
+        return synth_gtts(text, out_wav), []
+    if provider_name == "kokoro":
+        return synth_kokoro(text, out_wav), []
+    if provider_name == "espeak":
+        return synth_espeak(text, out_wav), []
+    return False, []
 
 
 def generate_sfx(sfx_dir: Path):
@@ -159,300 +748,6 @@ def generate_sfx(sfx_dir: Path):
             run(cmd)
 
 
-def _post_v1beta_interaction(api_key: str, payload: dict) -> bytes | None:
-    req = Request(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-            "User-Agent": "aistudio-build",
-        },
-        method="POST",
-    )
-    with urlopen(req, timeout=45) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    b64 = (body.get("output_audio") or {}).get("data")
-    if not b64:
-        for step in body.get("steps") or []:
-            if step.get("type") == "model_output":
-                for item in step.get("content") or []:
-                    if item.get("type") == "audio" and item.get("data"):
-                        b64 = item["data"]
-                        break
-    return base64.b64decode(b64) if b64 else None
-
-
-def _synth_gemini_attempts(
-    text: str, style: str, out_wav: Path, model_name: str, voice: str
-) -> tuple[str | None, str | None]:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        return None, "GEMINI_API_KEY is not set"
-
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError:
-        genai = None
-        types = None
-
-    spoken = clean_for_spoken_words(text)
-    if not spoken:
-        return None, "scene has no spoken text"
-
-    voice_style = build_voice_style(style)
-    candidates = []
-    for m in (model_name, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"):
-        if m and m not in candidates:
-            candidates.append(m)
-
-    v1beta_client = None
-    default_client = None
-    if genai is not None and types is not None:
-        try:
-            v1beta_client = genai.Client(
-                api_key=api_key,
-                http_options=types.HttpOptions(
-                    api_version="v1beta",
-                    headers={"User-Agent": "aistudio-build"},
-                ),
-            )
-        except Exception:
-            v1beta_client = genai.Client(api_key=api_key)
-        default_client = genai.Client(api_key=api_key)
-
-    last_error = "all Gemini models failed"
-    for cand_model in candidates:
-        cand_text = inject_natural_breaths(spoken) if cand_model == "gemini-3.8-flash-tts" else spoken
-        for attempt in range(3):
-            try:
-                if cand_model.startswith("gemini-3.8-"):
-                    payload = {
-                        "model": cand_model,
-                        "input": [
-                            {
-                                "type": "text",
-                                "text": cand_text,
-                                "annotations": [{"type": "speech_metadata", "style": voice_style}],
-                            }
-                        ],
-                        "response_format": {"type": "audio"},
-                        "generation_config": {"speech_config": [{"language": "en-US", "voice": voice}]},
-                        "store": False,
-                    }
-                    raw_audio: bytes | None = None
-                    if v1beta_client is not None and hasattr(v1beta_client, "interactions"):
-                        try:
-                            inter = v1beta_client.interactions.create(**payload)
-                            audio = getattr(inter, "output_audio", None)
-                            if audio and getattr(audio, "data", None):
-                                d = audio.data
-                                raw_audio = d if isinstance(d, (bytes, bytearray)) else base64.b64decode(d)
-                        except Exception as sdk_exc:
-                            if "429" in str(sdk_exc) or "RESOURCE_EXHAUSTED" in str(sdk_exc):
-                                raise
-                            raw_audio = _post_v1beta_interaction(api_key, payload)
-                    else:
-                        raw_audio = _post_v1beta_interaction(api_key, payload)
-
-                    if raw_audio and len(raw_audio) > 1024:
-                        if raw_audio[:4] == b"RIFF":
-                            out_wav.write_bytes(raw_audio)
-                        else:
-                            with wave.open(str(out_wav), "wb") as wf:
-                                wf.setnchannels(1)
-                                wf.setsampwidth(2)
-                                wf.setframerate(24000)
-                                wf.writeframes(raw_audio)
-                        return cand_model, None
-
-                elif default_client is not None and types is not None:
-                    # Standard models.generate_content path for gemini-2.5-flash-preview-tts
-                    prompt = f"Read aloud naturally in this voice — {voice_style}:\n\n{spoken}"
-                    resp = default_client.models.generate_content(
-                        model=cand_model,
-                        contents=prompt,
-                        config=types.GenerateContentConfig(
-                            response_modalities=["AUDIO"],
-                            speech_config=types.SpeechConfig(
-                                voice_config=types.VoiceConfig(
-                                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-                                )
-                            ),
-                        ),
-                    )
-                    parts = resp.candidates[0].content.parts
-                    for p in parts:
-                        inline = getattr(p, "inline_data", None)
-                        if inline and inline.data:
-                            pcm = (
-                                inline.data
-                                if isinstance(inline.data, (bytes, bytearray))
-                                else base64.b64decode(inline.data)
-                            )
-                            if pcm[:4] == b"RIFF":
-                                out_wav.write_bytes(pcm)
-                            else:
-                                with wave.open(str(out_wav), "wb") as wf:
-                                    wf.setnchannels(1)
-                                    wf.setsampwidth(2)
-                                    wf.setframerate(24000)
-                                    wf.writeframes(pcm)
-                            if out_wav.stat().st_size > 1024:
-                                return cand_model, None
-            except HTTPError as http_err:
-                body = ""
-                try:
-                    body = http_err.read().decode("utf-8", errors="ignore")
-                except Exception:
-                    pass
-                if http_err.code == 429 or "RESOURCE_EXHAUSTED" in body:
-                    return None, f"Gemini {cand_model} returned HTTP {http_err.code} / RESOURCE_EXHAUSTED"
-                body_txt = _redact_gemini_key(body[:180])
-                last_error = f"Gemini {cand_model} returned HTTP {http_err.code}"
-                print(f"[audio] Gemini REST error ({cand_model} {http_err.code}): {body_txt}", file=sys.stderr)
-                break
-            except (URLError, Exception) as exc:
-                err_s = str(exc)
-                if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
-                    return None, f"Gemini {cand_model} returned 429 / RESOURCE_EXHAUSTED"
-                safe_error = _redact_gemini_key(str(exc))
-                last_error = f"Gemini {cand_model} failed: {safe_error}"
-                print(f"[audio] Gemini TTS error ({cand_model}): {safe_error}", file=sys.stderr)
-                break
-    return None, last_error
-
-
-def _gemini_process(text: str, style: str, out_path: str, model_name: str, voice: str, result):
-    try:
-        result.send(_synth_gemini_attempts(text, style, Path(out_path), model_name, voice))
-    except BaseException as exc:
-        result.send((None, f"Gemini failed: {type(exc).__name__}"))
-    finally:
-        result.close()
-
-
-def synth_gemini(
-    text: str, style: str, out_wav: Path, model_name: str, voice: str
-) -> tuple[str | None, str | None]:
-    if not os.environ.get("GEMINI_API_KEY", "").strip():
-        return None, "GEMINI_API_KEY is not set"
-
-    ctx = multiprocessing.get_context("spawn")
-    receive, send = ctx.Pipe(duplex=False)
-    process = ctx.Process(
-        target=_gemini_process,
-        args=(text, style, str(out_wav), model_name, voice, send),
-        daemon=True,
-    )
-    started = time.monotonic()
-    try:
-        process.start()
-    except Exception as exc:
-        receive.close()
-        send.close()
-        return None, f"Gemini worker could not start: {type(exc).__name__}"
-    send.close()
-    process.join(max(
-        0,
-        GEMINI_SCENE_TIMEOUT - GEMINI_TIMEOUT_RESERVE - (time.monotonic() - started),
-    ))
-    if process.is_alive():
-        process.terminate()
-        process.join(0.2)
-        if process.is_alive():
-            process.kill()
-            process.join(0.1)
-        receive.close()
-        return None, f"Gemini exceeded the {GEMINI_SCENE_TIMEOUT}-second scene limit"
-    if receive.poll(0.2):
-        try:
-            result = receive.recv()
-        except (EOFError, OSError):
-            result = (None, "Gemini worker exited without a result")
-        receive.close()
-        return result
-    receive.close()
-    return None, "Gemini worker exited without a result"
-
-
-def synth_edge_tts(text: str, out_wav: Path, voice: str = "en-US-AndrewMultilingualNeural") -> tuple[bool, list[dict]]:
-    tmp_mp3 = out_wav.with_suffix(".edge.mp3")
-    words_out: list[dict] = []
-    try:
-        import importlib.metadata
-        ver = importlib.metadata.version("edge-tts")
-        parts = tuple(int(x) for x in ver.split(".")[:3] if x.isdigit())
-        if parts < (7, 4, 3):
-            print(
-                f"[audio] WARNING: edge-tts {ver} < 7.4.3 (broken HTTP 403 Sec-MS-GEC v2). Upgrade!",
-                file=sys.stderr,
-            )
-            return False, []
-    except Exception:
-        return False, []
-
-    spoken = clean_for_spoken_words(text)
-    if not spoken:
-        return False, []
-
-    try:
-        import asyncio
-        import edge_tts
-
-        async def _run_edge(selected_voice: str):
-            comm = edge_tts.Communicate(
-                spoken,
-                selected_voice,
-                rate="-3%",
-                pitch="-1Hz",
-                boundary="WordBoundary",
-            )
-            audio_buf = bytearray()
-            local_words: list[dict] = []
-            async for chunk in comm.stream():
-                ctype = chunk.get("type")
-                if ctype == "audio":
-                    audio_buf.extend(chunk["data"])
-                elif ctype == "WordBoundary":
-                    w_start = float(chunk.get("offset", 0)) / 10_000_000.0
-                    w_dur = float(chunk.get("duration", 0)) / 10_000_000.0
-                    w_txt = str(chunk.get("text") or "").strip()
-                    if w_txt:
-                        local_words.append({
-                            "word": w_txt,
-                            "start": round(w_start, 3),
-                            "end": round(w_start + max(0.04, w_dur), 3),
-                        })
-            tmp_mp3.write_bytes(bytes(audio_buf))
-            return local_words
-
-        for edge_voice in (voice, "en-US-AndrewNeural"):
-            try:
-                words_out = asyncio.run(_run_edge(edge_voice))
-                if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
-                    break
-            except TypeError:
-                run(["edge-tts", "--voice", edge_voice, "--rate=-3%", "--text", spoken, "--write-media", str(tmp_mp3)])
-                words_out = []
-                if tmp_mp3.exists() and tmp_mp3.stat().st_size >= 1500:
-                    break
-            except Exception:
-                continue
-
-        if not tmp_mp3.exists() or tmp_mp3.stat().st_size < 1500:
-            print(f"[audio] edge-tts produced empty/tiny MP3 ({tmp_mp3.stat().st_size if tmp_mp3.exists() else 0} bytes)", file=sys.stderr)
-            return False, []
-        run(["ffmpeg", "-y", "-i", str(tmp_mp3), "-ar", "48000", "-ac", "2", str(out_wav)])
-        tmp_mp3.unlink(missing_ok=True)
-        return (out_wav.exists() and out_wav.stat().st_size > 2048), words_out
-    except Exception as exc:
-        print(f"[audio] edge-tts fallback error: {exc}", file=sys.stderr)
-        tmp_mp3.unlink(missing_ok=True)
-        return False, []
-
-
 def align_whisper(wav_path: Path, scene_start: float, model_size: str = "base.en") -> list[dict]:
     """Optional exact word-level timestamp alignment using faster-whisper on CPU."""
     try:
@@ -483,24 +778,6 @@ def align_whisper(wav_path: Path, scene_start: float, model_size: str = "base.en
     except Exception as exc:
         print(f"[audio] whisper alignment skipped: {exc}", file=sys.stderr)
         return []
-
-
-def synth_kokoro(text: str, out_wav: Path) -> bool:
-    model_path = os.environ.get("KOKORO_MODEL_PATH", "")
-    voices_path = os.environ.get("KOKORO_VOICES_PATH", "")
-    if not (model_path and voices_path and Path(model_path).exists() and Path(voices_path).exists()):
-        return False
-    try:
-        import soundfile as sf
-        from kokoro_onnx import Kokoro
-
-        kokoro = Kokoro(model_path, voices_path)
-        samples, sr = kokoro.create(clean_for_spoken_words(text), voice="am_fenrir", speed=0.98, lang="en-us")
-        sf.write(str(out_wav), samples, sr)
-        return out_wav.exists() and out_wav.stat().st_size > 2048
-    except Exception as exc:
-        print(f"[audio] Kokoro-82M fallback error: {exc}", file=sys.stderr)
-        return False
 
 
 def build_word_timings(text: str, start: float, duration: float):
@@ -556,6 +833,7 @@ def main():
     parser.add_argument("--voice", default=os.environ.get("GEMINI_TTS_VOICE", "Charon"))
     parser.add_argument("--model", default=os.environ.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts"))
     parser.add_argument("--edge-fallback", action="store_true", default=True)
+    parser.add_argument("--strict-tts", action="store_true", default=False)
     parser.add_argument("--whisper", action="store_true", default=os.environ.get("ENABLE_WHISPER", "0") == "1")
     parser.add_argument("--whisper-model", default=os.environ.get("WHISPER_MODEL", "base.en"))
     args = parser.parse_args()
@@ -571,9 +849,19 @@ def main():
 
     generate_sfx(sfx_dir)
 
+    has_gemini_key = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    print(
+        f"[audio] Starting TTS ({AUDIO_PIPELINE_REV}): {len(episode['scenes'])} scenes | "
+        f"model={args.model} | voice={args.voice} | GEMINI_API_KEY={'set' if has_gemini_key else 'MISSING'}"
+    )
+
     audio_jobs = []
-    edge_mode = False
+    preferred_gemini_model: str | None = None
+    dead_gemini_models: set[str] = set()
+    need_uniform_fallback = False
     fallback_reason = ""
+    gemini_calls = 0
+
     for scene in episode["scenes"]:
         text = (scene.get("narration") or "").strip()
         style = (scene.get("voice_style") or "").strip()
@@ -586,34 +874,53 @@ def main():
         provider = ""
         scene_fallback_reason = ""
 
-        if cached_wav.exists() and cached_wav.stat().st_size >= 2048 and engine_file.exists():
+        if is_valid_audio_file(cached_wav) and engine_file.exists():
             try:
                 cached_engine = json.loads(engine_file.read_text(encoding="utf-8"))
                 if isinstance(cached_engine, dict):
-                    provider = cached_engine.get("provider", "")
-                    scene_fallback_reason = cached_engine.get("fallback_reason", "")
-                if not isinstance(provider, str):
-                    provider = ""
-                if not isinstance(scene_fallback_reason, str):
-                    scene_fallback_reason = ""
+                    p = cached_engine.get("provider", "")
+                    r = cached_engine.get("fallback_reason", "")
+                    # Never let stale non-Gemini cache suppress Gemini when key is configured
+                    if isinstance(p, str) and (p.startswith("gemini:") or not has_gemini_key):
+                        provider = p
+                        scene_fallback_reason = r if isinstance(r, str) else ""
             except (OSError, json.JSONDecodeError):
                 provider = ""
 
-        if provider == "edge-tts":
-            edge_mode = True
-            fallback_reason = fallback_reason or scene_fallback_reason or "cached edge-tts audio requires a uniform voice"
-        elif not provider and text and not edge_mode:
-            used_gemini, reason = synth_gemini(text, style, cached_wav, args.model, args.voice)
+        if not text:
+            provider = "silence"
+        elif not provider and not need_uniform_fallback and has_gemini_key:
+            if gemini_calls > 0:
+                time.sleep(GEMINI_INTER_SCENE_PAUSE_SEC)
+            gemini_calls += 1
+            used_gemini, reason = synth_gemini(
+                text,
+                style,
+                cached_wav,
+                args.model,
+                args.voice,
+                preferred_model=preferred_gemini_model,
+                dead_models=dead_gemini_models,
+            )
             if used_gemini:
                 provider = f"gemini:{used_gemini}"
+                preferred_gemini_model = used_gemini
             else:
-                edge_mode = True
-                fallback_reason = reason or "Gemini failed"
+                need_uniform_fallback = True
+                fallback_reason = reason or "Gemini TTS unavailable"
                 scene_fallback_reason = fallback_reason
-        elif not provider and not text:
-            provider = "silence"
+                print(
+                    f"[audio] WARN: Gemini TTS failed on {scene['id']} ({fallback_reason}). "
+                    "Switching episode to uniform fallback voice chain.",
+                    file=sys.stderr,
+                )
+        elif not provider and not has_gemini_key:
+            need_uniform_fallback = True
+            fallback_reason = "GEMINI_API_KEY is not set"
+            scene_fallback_reason = fallback_reason
 
         audio_jobs.append({
+            "id": scene["id"],
             "text": text,
             "style": style,
             "cached_wav": cached_wav,
@@ -623,44 +930,89 @@ def main():
             "fallback_reason": scene_fallback_reason,
         })
 
-    if edge_mode and all(
-        not job["text"] or job["provider"] == "edge-tts"
-        for job in audio_jobs
-    ):
-        edge_mode = False
+    # If Gemini failed on any scene, synthesize ALL spoken scenes using ONE uniform fallback provider
+    # Cascade: edge-tts -> gtts -> kokoro -> espeak -> silence (unless --strict-tts)
+    if need_uniform_fallback:
+        fallback_order_allowed = ["edge-tts", "gtts", "kokoro", "espeak"]
+        chosen_provider = None
 
-    if edge_mode:
-        for idx, job in enumerate(audio_jobs):
-            text = job["text"]
-            cached_wav = job["cached_wav"]
-            job["cached_words_file"].unlink(missing_ok=True)
-            provider = "silence"
-            rel_words: list[dict] = []
-            if text:
-                ok_edge, rel_words = synth_edge_tts(text, cached_wav)
-                if ok_edge:
-                    provider = "edge-tts"
+        # Pick the first fallback provider that successfully synthesizes scene 0 (the first spoken scene)
+        spoken_indices = [i for i, j in enumerate(audio_jobs) if j["text"]]
+        for candidate in fallback_order_allowed:
+            if not spoken_indices:
+                chosen_provider = "silence"
+                break
+            probe_idx = spoken_indices[0]
+            probe_job = audio_jobs[probe_idx]
+            print(f"[audio] Probing uniform fallback voice provider: {candidate} ...")
+            ok, probe_words = synth_fallback_with_provider(candidate, probe_job["text"], probe_job["cached_wav"])
+            if ok:
+                chosen_provider = candidate
+                probe_job["provider"] = candidate
+                probe_job["fallback_reason"] = fallback_reason
+                probe_job["cached_words_file"].unlink(missing_ok=True)
+                if probe_words:
+                    probe_job["cached_words_file"].write_text(json.dumps(probe_words), encoding="utf-8")
+                probe_job["engine_file"].write_text(
+                    json.dumps({"provider": candidate, "fallback_reason": fallback_reason}),
+                    encoding="utf-8",
+                )
+                break
+
+        if chosen_provider and chosen_provider != "silence":
+            for idx, job in enumerate(audio_jobs):
+                if idx == spoken_indices[0]:
+                    continue
+                if not job["text"]:
+                    job["provider"] = "silence"
+                    continue
+                ok, rel_words = synth_fallback_with_provider(chosen_provider, job["text"], job["cached_wav"])
+                if not ok:
+                    # Per-scene rescue across remaining fallbacks so one quirky line never breaks CI
+                    for rescue in fallback_order_allowed:
+                        if rescue == chosen_provider:
+                            continue
+                        ok, rel_words = synth_fallback_with_provider(rescue, job["text"], job["cached_wav"])
+                        if ok:
+                            job["provider"] = rescue
+                            break
                 else:
-                    raise RuntimeError(
-                        f"edge-tts failed for scene {episode['scenes'][idx]['id']} after Gemini fallback"
+                    job["provider"] = chosen_provider
+
+                if not ok:
+                    if args.strict_tts:
+                        raise RuntimeError(
+                            f"All TTS providers failed for scene {job['id']} ({fallback_reason})"
+                        )
+                    print(
+                        f"[audio] WARN: All TTS providers failed on {job['id']}; using silence track so render completes.",
+                        file=sys.stderr,
                     )
-            if provider == "silence":
-                min_dur = float(episode["scenes"][idx].get("duration_sec") or 4.0)
-                run([
-                    "ffmpeg", "-y", "-f", "lavfi",
-                    "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
-                    str(cached_wav),
-                ])
-            job["provider"] = provider
-            job["fallback_reason"] = fallback_reason
-            if rel_words:
-                job["cached_words_file"].write_text(json.dumps(rel_words), encoding="utf-8")
-            job["engine_file"].write_text(
-                json.dumps({"provider": provider, "fallback_reason": fallback_reason}),
-                encoding="utf-8",
+                    job["provider"] = "silence"
+                job["fallback_reason"] = fallback_reason
+                job["cached_words_file"].unlink(missing_ok=True)
+                if rel_words:
+                    job["cached_words_file"].write_text(json.dumps(rel_words), encoding="utf-8")
+                job["engine_file"].write_text(
+                    json.dumps({"provider": job["provider"], "fallback_reason": fallback_reason}),
+                    encoding="utf-8",
+                )
+        else:
+            if args.strict_tts:
+                raise RuntimeError(
+                    f"All TTS providers (Gemini + edge-tts + gTTS + Kokoro + espeak) failed ({fallback_reason})"
+                )
+            print(
+                f"[audio] WARN: All TTS providers unavailable ({fallback_reason}). Generating deterministic silence tracks.",
+                file=sys.stderr,
             )
+            for job in audio_jobs:
+                job["provider"] = "silence"
+                job["fallback_reason"] = fallback_reason
+                job["cached_words_file"].unlink(missing_ok=True)
+                job["engine_file"].unlink(missing_ok=True)
     else:
-        for idx, job in enumerate(audio_jobs):
+        for job in audio_jobs:
             if not job["provider"]:
                 job["provider"] = "silence"
             job["engine_file"].write_text(
@@ -670,13 +1022,18 @@ def main():
                 }),
                 encoding="utf-8",
             )
-            if job["provider"] == "silence":
-                min_dur = float(episode["scenes"][idx].get("duration_sec") or 4.0)
-                run([
-                    "ffmpeg", "-y", "-f", "lavfi",
-                    "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
-                    str(job["cached_wav"]),
-                ])
+
+    # Guarantee every silence job has a valid WAV
+    for idx, job in enumerate(audio_jobs):
+        if job["provider"] == "silence":
+            min_dur = float(episode["scenes"][idx].get("duration_sec") or 4.0)
+            tmp_sil = job["cached_wav"].with_suffix(".sil.tmp.wav")
+            run([
+                "ffmpeg", "-y", "-f", "lavfi",
+                "-i", f"anullsrc=r=48000:cl=stereo:d={min_dur:.3f}",
+                str(tmp_sil),
+            ])
+            os.replace(str(tmp_sil), str(job["cached_wav"]))
 
     concat_list = []
     timings = []
@@ -685,7 +1042,6 @@ def main():
     for idx, scene in enumerate(episode["scenes"]):
         sid = scene["id"]
         text = (scene.get("narration") or "").strip()
-        style = (scene.get("voice_style") or "").strip()
         min_dur = float(scene.get("duration_sec") or 4.0)
 
         job = audio_jobs[idx]
@@ -778,15 +1134,18 @@ def main():
     ])
     raw_master.unlink(missing_ok=True)
 
+    providers_used = sorted({t["provider"] for t in timings})
     meta = {
         "episode_id": episode["id"],
         "total_duration": round(cursor, 3),
         "voice": args.voice,
         "model": args.model,
+        "providers_used": providers_used,
+        "fallback_reason": fallback_reason,
         "scenes": timings,
     }
     (out_dir / "timings.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[audio] Master complete: {voice_master} ({cursor:.2f}s total)")
+    print(f"[audio] Master complete: {voice_master} ({cursor:.2f}s total, providers={providers_used})")
 
 
 if __name__ == "__main__":

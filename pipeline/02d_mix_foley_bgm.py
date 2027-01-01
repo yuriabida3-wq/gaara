@@ -276,10 +276,10 @@ def measure_loudness(wav_path: Path) -> dict:
 def mix_with_ffmpeg(bgm_path: Path, sfx_path: Path, voice_path: str | None, out_wav: Path, duration: float) -> None:
     if voice_path and os.path.exists(voice_path):
         fc = (
-            "[0:a]volume=0.38[bgm];"
-            "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=1.0,asplit=2[v_sc][v_mix];"
+            "[0:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=0.38[bgm];"
+            "[2:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=1.0,asplit=2[v_sc][v_mix];"
             "[bgm][v_sc]sidechaincompress=threshold=0.02:ratio=6:attack=40:release=320:level_sc=1[bgm_duck];"
-            "[1:a]volume=0.85[sfx];"
+            "[1:a]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,volume=0.85[sfx];"
             "[bgm_duck][sfx][v_mix]amix=inputs=3:duration=longest:normalize=0,"
             f"atrim=0:{duration:.3f},loudnorm=I=-14:TP=-1.5:LRA=11[out]"
         )
@@ -316,6 +316,24 @@ def main() -> None:
 
     episode = json.loads(Path(args.episode_json).read_text(encoding="utf-8"))
     duration, events = collect_events(episode)
+    if args.voice and os.path.exists(args.voice):
+        try:
+            vdur = float(
+                subprocess.check_output(
+                    [
+                        "ffprobe", "-v", "error",
+                        "-show_entries", "format=duration",
+                        "-of", "default=noprint_wrappers=1:nokey=1",
+                        args.voice,
+                    ],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+            )
+            if vdur > duration:
+                duration = vdur
+        except Exception:
+            pass
     bgm_style = args.bgm or episode.get("bgm_style") or "editorial_pulse"
     out_wav = Path(args.out)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
