@@ -1026,10 +1026,33 @@ ${notes}`,
     'exploded_layers',
     'infra_network',
     'orbital_ecosystem',
+    'aircraft_hover',
+    'four_forces',
+    'jet_thrust',
+    'airfoil_lift',
+    'stall_vortex',
+    'cruise_balance',
+    'flight_climb',
+    'rocket_launch',
+    'balance_scale',
+    'wave_field',
   ] as const;
 
   const EXPLAINER_DIRECTOR_SYSTEM = `You are a Cinematic 3D Explainer Director creating a tight ~40-second continuous animated explainer (NO static cards, NO bullet screenshots, NO fluff intros).
-Each scene is rendered in Three.js using one of 7 bespoke animated 3D visual metaphors:
+Each scene is rendered in Three.js on a solid matte #181A20 studio background using a topic-matched 3D visual metaphor:
+Aviation / Flight / Aerodynamics:
+- aircraft_hover: sculpted 3D airliner suspended mid-frame with gravity vs upward lift shock ring on anchor_word
+- four_forces: 3D airliner with 4 animated vector arrows (LIFT, WEIGHT, THRUST, DRAG) snapping into place
+- jet_thrust: close-up spinning twin turbofans, exhaust particles, forward thrust vs vertical wing lift
+- airfoil_lift: 3D cambered wing cross-section with accelerated upper airflow streamlines + rising lift arrows
+- stall_vortex: 3D cambered wing pitching too steeply until airflow detaches into swirling stall vortices and lift drops
+- cruise_balance: 3D airliner gliding smoothly along horizon ribbons with all 4 force vectors in steady equilibrium
+- flight_climb: 3D airliner climbing and banking with glowing wingtip contrails
+Space / Physics / General Science:
+- rocket_launch: 3D multi-stage rocket igniting exhaust plume and lifting off on anchor_word
+- balance_scale: 3D precision fulcrum beam comparing two glowing weights and tipping on anchor_word
+- wave_field: 3D undulating parametric wave grid peaking on anchor_word
+AI / Software / Markets:
 - neural_cube: towering closed monolith vs agile glowing tensor cube that bursts open on anchor_word
 - domino_crash: 9 cascading 3D dominos toppling with a plunging market curve & shock wave
 - vault_vs_file: locked API vault bouncing packets vs glowing file cube landing on a local rig
@@ -1040,9 +1063,9 @@ Each scene is rendered in Three.js using one of 7 bespoke animated 3D visual met
 
 STRICT RULES:
 1. Total runtime of all scenes summed MUST be between 36 and 44 seconds (target 6-7 scenes of ~5.5-6.5s each).
-2. Assign a DIFFERENT visual_metaphor to consecutive scenes so every beat feels fresh and cinematic.
-3. Choose anchor_word to be a SINGLE spoken word that literally appears in that scene's narration — the 3D explosion/impact animation and visual_cue slam fire on the EXACT millisecond that word is spoken!
-4. Keep visual_cue super punchy (1-3 words, e.g. "FREE", "$500B GONE", "8% → 1.7%", "FILE vs API").
+2. ALWAYS choose metaphors that physically depict the topic (e.g. use aircraft_hover/four_forces/jet_thrust/airfoil_lift/stall_vortex/cruise_balance/flight_climb for planes/flight, rocket_launch for space, balance_scale/wave_field for physics). Never use AI cubes for aeroplanes! Assign a DIFFERENT visual_metaphor to consecutive scenes.
+3. Choose anchor_word to be a SINGLE spoken word that literally appears in that scene's narration — the 3D impact animation and visual_cue slam fire on the EXACT millisecond that word is spoken!
+4. Keep visual_cue super punchy (1-3 words, e.g. "4 FORCES", "WINGS LIFT", "STALL", "FREE", "$500B GONE").
 5. Write crisp spoken narration (10-18 words per scene, natural rhythm, zero "welcome back" / "in this video").
 6. Include honest cited sources in sources[] (use URLs from notes if provided, otherwise https://example.com/source-needed and note in label).
 7. Include at least one data.caveat explaining the real catch/trade-off.

@@ -81,13 +81,16 @@ export class ExplainerStage {
   }
 
   _setupDOM() {
+    const solidBg = this.meta.bg || "#181A20";
     document.documentElement.style.margin = "0";
     document.documentElement.style.padding = "0";
-    document.documentElement.style.background = "#06080D";
+    document.documentElement.style.background = solidBg;
+    document.documentElement.style.backgroundColor = solidBg;
     document.body.style.margin = "0";
     document.body.style.padding = "0";
     document.body.style.overflow = "hidden";
-    document.body.style.background = "#06080D";
+    document.body.style.background = solidBg;
+    document.body.style.backgroundColor = solidBg;
     document.body.style.display = "flex";
     document.body.style.alignItems = "center";
     document.body.style.justifyContent = "center";
@@ -100,12 +103,16 @@ export class ExplainerStage {
     this.wrapper.id = "explainer-stage-wrapper";
     this.wrapper.style.position = "relative";
     this.wrapper.style.overflow = "hidden";
+    this.wrapper.style.background = solidBg;
+    this.wrapper.style.backgroundColor = solidBg;
     this.wrapper.style.boxShadow = this.captureMode ? "none" : "0 24px 80px rgba(0,0,0,0.65)";
 
-    // Optional WebGL / Three.js background layer
+    // Optional WebGL / Three.js background layer (solid opaque backing)
     this.glContainer = document.createElement("div");
     this.glContainer.style.position = "absolute";
     this.glContainer.style.inset = "0";
+    this.glContainer.style.background = solidBg;
+    this.glContainer.style.backgroundColor = solidBg;
     this.glContainer.style.pointerEvents = "none";
     this.wrapper.appendChild(this.glContainer);
 

@@ -159,7 +159,17 @@
               "gap_collapse",
               "exploded_layers",
               "infra_network",
-              "orbital_ecosystem"
+              "orbital_ecosystem",
+              "aircraft_hover",
+              "four_forces",
+              "jet_thrust",
+              "airfoil_lift",
+              "stall_vortex",
+              "cruise_balance",
+              "flight_climb",
+              "rocket_launch",
+              "balance_scale",
+              "wave_field"
             ]
           },
           "visual_cue": { "type": "string", "maxLength": 48 },
@@ -259,7 +269,17 @@
                   "gap_collapse",
                   "exploded_layers",
                   "infra_network",
-                  "orbital_ecosystem"
+                  "orbital_ecosystem",
+                  "aircraft_hover",
+                  "four_forces",
+                  "jet_thrust",
+                  "airfoil_lift",
+                  "stall_vortex",
+                  "cruise_balance",
+                  "flight_climb",
+                  "rocket_launch",
+                  "balance_scale",
+                  "wave_field"
                 ]
               },
               "left": {

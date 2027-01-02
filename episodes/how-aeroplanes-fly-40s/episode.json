@@ -5,7 +5,7 @@
   "topic": "How aeroplanes fly: four forces, wing lift and stalls",
   "format": "long",
   "accent": "amber",
-  "backdrop_theme": "ai",
+  "backdrop_theme": "studio",
   "style_blueprint": "deep_explainer",
   "voice_mode": "synthetic_disclosed",
   "render_engine": "explainer_stage",
@@ -16,12 +16,34 @@
   "open_loop": "What keeps a heavy aeroplane from falling?",
   "payoff_scene_id": "s05-the-catch",
   "sources": [
-    { "id": "s1", "label": "Four Forces on an Airplane", "publisher": "NASA", "url": "https://www.nasa.gov/aeronautics/aeronautics-stem/bga/four-forces-airplane", "published_at": "2026" },
-    { "id": "s2", "label": "Dynamics of Flight", "publisher": "NASA Glenn", "url": "https://www.grc.nasa.gov/www/K-12/UEET/StudentSite/dynamicsofflight.html", "published_at": "2021" },
-    { "id": "s3", "label": "Lift and Drag", "publisher": "PBS NOVA", "url": "https://www.pbs.org/wgbh/nova/space/lift-drag.html", "published_at": "2026" }
+    {
+      "id": "s1",
+      "label": "Four Forces on an Airplane",
+      "publisher": "NASA",
+      "url": "https://www.nasa.gov/aeronautics/aeronautics-stem/bga/four-forces-airplane",
+      "published_at": "2026"
+    },
+    {
+      "id": "s2",
+      "label": "Dynamics of Flight",
+      "publisher": "NASA Glenn",
+      "url": "https://www.grc.nasa.gov/www/K-12/UEET/StudentSite/dynamicsofflight.html",
+      "published_at": "2021"
+    },
+    {
+      "id": "s3",
+      "label": "Lift and Drag",
+      "publisher": "PBS NOVA",
+      "url": "https://www.pbs.org/wgbh/nova/space/lift-drag.html",
+      "published_at": "2026"
+    }
   ],
   "packaging": {
-    "title_options": ["How Does a Plane Stay Up?", "The Engines Don't Hold the Plane Up", "Why Heavy Planes Don't Fall"],
+    "title_options": [
+      "How Does a Plane Stay Up?",
+      "The Engines Don't Hold the Plane Up",
+      "Why Heavy Planes Don't Fall"
+    ],
     "thumbnail_text": "WHY NO FALL?",
     "description": "How aeroplanes fly in 40 seconds. Sources: NASA and PBS NOVA. Voice is AI generated.",
     "tags": ["aeroplanes", "how planes fly", "science", "physics", "aviation"],
@@ -29,77 +51,165 @@
   },
   "scenes": [
     {
-      "id": "s01-hook", "type": "hook_slam", "chapter": "01 · Hook", "duration_sec": 5.5,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "domino_crash",
+      "id": "s01-hook",
+      "type": "hook_slam",
+      "chapter": "01 · Hook",
+      "duration_sec": 5.5,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "aircraft_hover",
       "source_ids": ["s1"],
       "narration": "This heavy metal machine should fall. So why doesn't it?",
-      "visual_cue": "WHY NO FALL?", "anchor_word": "fall",
+      "visual_cue": "WHY NO FALL?",
+      "anchor_word": "fall",
       "voice_style": "excited, curious, punchy hook",
-      "export_short": true, "short_hook": "This heavy machine should fall. Why doesn't it?",
-      "sfx": "impact", "sfx_events": [{ "t": 0.15, "sfx": "riser", "gain": 0.55 }],
-      "data": { "eyebrow": "How Things Work", "headline": "WHY DOESN'T IT FALL?", "subline": "Tonnes of metal in the air", "visual_metaphor": "domino_crash" }
+      "export_short": true,
+      "short_hook": "This heavy machine should fall. Why doesn't it?",
+      "sfx": "impact",
+      "sfx_events": [{ "t": 0.15, "sfx": "riser", "gain": 0.55 }],
+      "data": {
+        "eyebrow": "How Things Work",
+        "headline": "WHY DOESN'T IT FALL?",
+        "subline": "Tonnes of metal in the air",
+        "visual_metaphor": "aircraft_hover"
+      }
     },
     {
-      "id": "s02-forces", "type": "timeline_node", "chapter": "02 · Forces", "duration_sec": 6,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "orbital_ecosystem",
+      "id": "s02-forces",
+      "type": "timeline_node",
+      "chapter": "02 · Forces",
+      "duration_sec": 6,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "four_forces",
       "source_ids": ["s1"],
       "narration": "Four forces are fighting: lift, weight, thrust and drag.",
-      "visual_cue": "4 FORCES", "anchor_word": "forces",
+      "visual_cue": "4 FORCES",
+      "anchor_word": "forces",
       "voice_style": "clear, confident, steady",
-      "sfx": "pop", "sfx_events": [{ "t": 0.2, "sfx": "data_tick", "gain": 0.6 }],
-      "data": { "eyebrow": "The Fight", "headline": "FOUR FORCES", "subline": "Lift, weight, thrust, drag", "visual_metaphor": "orbital_ecosystem" }
+      "sfx": "pop",
+      "sfx_events": [{ "t": 0.2, "sfx": "data_tick", "gain": 0.6 }],
+      "data": {
+        "eyebrow": "The Fight",
+        "headline": "FOUR FORCES",
+        "subline": "Lift, weight, thrust, drag",
+        "visual_metaphor": "four_forces"
+      }
     },
     {
-      "id": "s03-thrust", "type": "headline_zoom", "chapter": "03 · Thrust", "duration_sec": 5.5,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "infra_network",
+      "id": "s03-thrust",
+      "type": "headline_zoom",
+      "chapter": "03 · Thrust",
+      "duration_sec": 5.5,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "jet_thrust",
       "source_ids": ["s1"],
       "narration": "Engines push it forward. But they aren't what holds it up.",
-      "visual_cue": "ENGINES PUSH", "anchor_word": "up",
+      "visual_cue": "ENGINES PUSH",
+      "anchor_word": "up",
       "voice_style": "surprising, slightly teasing",
-      "sfx": "whoosh", "sfx_events": [{ "t": 0.2, "sfx": "whoosh", "gain": 0.6 }],
-      "data": { "eyebrow": "Thrust", "headline": "ENGINES PUSH FORWARD", "subline": "Thrust beats drag", "visual_metaphor": "infra_network" }
+      "sfx": "whoosh",
+      "sfx_events": [{ "t": 0.2, "sfx": "whoosh", "gain": 0.6 }],
+      "data": {
+        "eyebrow": "Thrust",
+        "headline": "ENGINES PUSH FORWARD",
+        "subline": "Thrust beats drag",
+        "visual_metaphor": "jet_thrust"
+      }
     },
     {
-      "id": "s04-wing", "type": "timeline_node", "chapter": "04 · Wings", "duration_sec": 7,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "exploded_layers",
+      "id": "s04-wing",
+      "type": "timeline_node",
+      "chapter": "04 · Wings",
+      "duration_sec": 7,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "airfoil_lift",
       "source_ids": ["s2", "s3"],
       "narration": "The wings do that. They bend air down, and pressure underneath pushes up.",
-      "visual_cue": "WINGS LIFT", "anchor_word": "wings",
+      "visual_cue": "WINGS LIFT",
+      "anchor_word": "wings",
       "voice_style": "reveal, warm, a bit slower",
-      "export_short": true, "short_hook": "The wings are doing the real work",
-      "sfx": "chime", "sfx_events": [{ "t": 0.2, "sfx": "riser", "gain": 0.5 }],
-      "data": { "eyebrow": "The Secret", "headline": "WINGS MAKE LIFT", "subline": "Lower pressure on top, higher below", "visual_metaphor": "exploded_layers" }
+      "export_short": true,
+      "short_hook": "The wings are doing the real work",
+      "sfx": "chime",
+      "sfx_events": [{ "t": 0.2, "sfx": "riser", "gain": 0.5 }],
+      "data": {
+        "eyebrow": "The Secret",
+        "headline": "WINGS MAKE LIFT",
+        "subline": "Lower pressure on top, higher below",
+        "visual_metaphor": "airfoil_lift"
+      }
     },
     {
-      "id": "s05-the-catch", "type": "evidence_pan", "chapter": "05 · The Catch", "duration_sec": 7,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "gap_collapse",
+      "id": "s05-the-catch",
+      "type": "evidence_pan",
+      "chapter": "05 · The Catch",
+      "duration_sec": 7,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "stall_vortex",
       "source_ids": ["s3"],
       "narration": "But tilt the wing too steeply, and that lift collapses. That's a stall.",
-      "visual_cue": "STALL", "anchor_word": "stall",
+      "visual_cue": "STALL",
+      "anchor_word": "stall",
       "voice_style": "tense, warning, suspense",
-      "export_short": true, "short_hook": "Tilt a wing too far and this happens",
-      "sfx": "glitch", "sfx_events": [{ "t": 0.3, "sfx": "radar_ping", "gain": 0.6 }],
-      "data": { "eyebrow": "Warning", "headline": "TOO STEEP = STALL", "subline": "Air breaks away from the wing", "caveat": "A stall can cause loss of control unless the pilot lowers the wing angle.", "visual_metaphor": "gap_collapse" }
+      "export_short": true,
+      "short_hook": "Tilt a wing too far and this happens",
+      "sfx": "glitch",
+      "sfx_events": [{ "t": 0.3, "sfx": "radar_ping", "gain": 0.6 }],
+      "data": {
+        "eyebrow": "Warning",
+        "headline": "TOO STEEP = STALL",
+        "subline": "Air breaks away from the wing",
+        "caveat": "A stall can cause loss of control unless the pilot lowers the wing angle.",
+        "visual_metaphor": "stall_vortex"
+      }
     },
     {
-      "id": "s06-balance", "type": "headline_zoom", "chapter": "06 · Balance", "duration_sec": 5.5,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "neural_cube",
+      "id": "s06-balance",
+      "type": "headline_zoom",
+      "chapter": "06 · Balance",
+      "duration_sec": 5.5,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "cruise_balance",
       "source_ids": ["s1"],
       "narration": "When all four forces balance, the plane cruises smoothly.",
-      "visual_cue": "BALANCE", "anchor_word": "balance",
+      "visual_cue": "BALANCE",
+      "anchor_word": "balance",
       "voice_style": "calm, satisfying payoff",
-      "sfx": "ping", "sfx_events": [{ "t": 0.2, "sfx": "ping", "gain": 0.55 }],
-      "data": { "eyebrow": "Cruising", "headline": "BALANCED FORCES", "subline": "Steady speed, steady flight", "visual_metaphor": "neural_cube" }
+      "sfx": "ping",
+      "sfx_events": [{ "t": 0.2, "sfx": "ping", "gain": 0.55 }],
+      "data": {
+        "eyebrow": "Cruising",
+        "headline": "BALANCED FORCES",
+        "subline": "Steady speed, steady flight",
+        "visual_metaphor": "cruise_balance"
+      }
     },
     {
-      "id": "s07-outro", "type": "chapter_bumper", "chapter": "07 · Your Turn", "duration_sec": 3.5,
-      "engine": "explainer_stage", "style_id": "cinematic-explainer-film", "visual_metaphor": "orbital_ecosystem",
+      "id": "s07-outro",
+      "type": "chapter_bumper",
+      "chapter": "07 · Your Turn",
+      "duration_sec": 3.5,
+      "engine": "explainer_stage",
+      "style_id": "cinematic-explainer-film",
+      "visual_metaphor": "flight_climb",
       "source_ids": [],
       "narration": "Did you think engines held it up?",
-      "visual_cue": "YOUR TURN", "anchor_word": "engines",
+      "visual_cue": "YOUR TURN",
+      "anchor_word": "engines",
       "voice_style": "friendly, playful question",
-      "sfx": "stamp", "sfx_events": [{ "t": 0.15, "sfx": "pop", "gain": 0.6 }],
-      "data": { "eyebrow": "Comment", "headline": "DID YOU KNOW?", "subline": "Tell us below", "visual_metaphor": "orbital_ecosystem" }
+      "sfx": "stamp",
+      "sfx_events": [{ "t": 0.15, "sfx": "pop", "gain": 0.6 }],
+      "data": {
+        "eyebrow": "Comment",
+        "headline": "DID YOU KNOW?",
+        "subline": "Tell us below",
+        "visual_metaphor": "flight_climb"
+      }
     }
   ]
 }

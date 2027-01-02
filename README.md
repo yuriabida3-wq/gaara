@@ -10,7 +10,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full technical desig
 
 - **Live Web Director (`npm run dev` on port 3000):**
   - **Director Tab:** Paste research notes and click **Direct 40s Animated Explainer (Gemini)** (uses `POST /api/direct-explainer`), click **Full Episode JSON** for long-form episodes, or switch to **GitHub Repo URL** to turn any repo into an animated showcase.
-  - **Styles Tab:** Browse **133 ExplainerStage presets** (`cinematic-explainer-film` is the flagship continuous Three.js warm tungsten studio with 7 voice-synced 3D visual metaphors).
+  - **Styles Tab:** Browse **133 ExplainerStage presets** (`cinematic-explainer-film` is the flagship continuous Three.js solid `#181A20` studio engine with 17 voice-synced 3D visual metaphors across aviation, physics, space, and AI/tech).
   - **Preview Tab (`ExplainerStage Preview`):** Scrub/play exact `16:9` and `9:16` renders frame-by-frame—pixel-matched to the cloud MP4 output with word-level caption highlighting and `anchor_word` 3D bursts.
   - **Editor & Export Tabs:** Edit narration, `visual_metaphor`, `visual_cue`, `anchor_word`, `sfx_events`, `sources[]`, save directly to `episodes/<id>/episode.json`, audition Gemini TTS (`Charon`, `Fenrir`, etc.), or export `episode.json` / `youtube_meta.txt`.
 - **Resilient Cloud MP4 Render Farm (GitHub Actions):**
@@ -26,14 +26,14 @@ You can use **any external AI** to write new animated explainer episodes and dro
 Copy and paste the prompt below into your AI chat (along with your topic notes or source links), or upload/attach these 3 files from this repo:
 1. [`prompts/SCRIPT_TO_JSON.md`](prompts/SCRIPT_TO_JSON.md) *(the rules + 3D metaphor guide)*
 2. [`schemas/episode.schema.json`](schemas/episode.schema.json) *(strict JSON schema)*
-3. [`episodes/open-source-ai-40s/episode.json`](episodes/open-source-ai-40s/episode.json) *(working 40s 7-scene example)*
+3. [`episodes/open-source-ai-40s/episode.json`](episodes/open-source-ai-40s/episode.json) *(or [`episodes/how-aeroplanes-fly-40s/episode.json`](episodes/how-aeroplanes-fly-40s/episode.json) for physics/aviation)*
 
 **Copy-paste prompt for another AI:**
-> Create a validated TechPulse Studio `episode.json` following `prompts/SCRIPT_TO_JSON.md` and `schemas/episode.schema.json`, modeled after `episodes/open-source-ai-40s/episode.json`.
+> Create a validated TechPulse Studio `episode.json` following `prompts/SCRIPT_TO_JSON.md` and `schemas/episode.schema.json`.
 > - Output ONLY valid JSON (no markdown commentary).
 > - Target ~40 seconds across 6–7 scenes (`5.0–6.5s` each).
 > - Root settings: `"accent": "amber"`, `"render_engine": "explainer_stage"`, `"bgm_style": "editorial_pulse"`.
-> - Every scene must use `"engine": "explainer_stage"`, `"style_id": "cinematic-explainer-film"`, a `"visual_metaphor"` from `neural_cube | domino_crash | vault_vs_file | gap_collapse | exploded_layers | infra_network | orbital_ecosystem`, a 1–3 word `"visual_cue"`, and an `"anchor_word"` that appears verbatim inside that scene's `"narration"`.
+> - Every scene must use `"engine": "explainer_stage"`, `"style_id": "cinematic-explainer-film"`, a topic-matched `"visual_metaphor"` (Aviation: `aircraft_hover | four_forces | jet_thrust | airfoil_lift | stall_vortex | cruise_balance | flight_climb`; Physics/Space: `rocket_launch | balance_scale | wave_field`; AI/Markets: `neural_cube | domino_crash | vault_vs_file | gap_collapse | exploded_layers | infra_network | orbital_ecosystem`), a 1–3 word `"visual_cue"`, and an `"anchor_word"` that appears verbatim inside that scene's `"narration"`.
 > - Never repeat the same scene `"type"` twice in a row, include at least one `"data.caveat"`, and cite real `"sources[]"` IDs in every non-bumper scene's `"source_ids"`.
 > - Topic & verified notes: `[PASTE YOUR TOPIC / FACTS / LINKS HERE]`
 

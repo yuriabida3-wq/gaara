@@ -18,20 +18,33 @@ Convert verified research notes (or a repository summary) into a strict JSON obj
    - **Never repeat the same `type` back-to-back.**
    - Include at least **4 distinct scene types** and at least one primary-receipt type (`evidence_pan`, `headline_zoom`, or `tweet_card`).
 4. **3D Animated Explainer Engine (`cinematic-explainer-film`)**
-   To use the upgraded continuous Three.js explainer engine (warm tungsten/amber editorial studio, zero static card templates):
+   To use the upgraded continuous Three.js explainer engine (solid `#181A20` studio background + warm tungsten/amber lighting, zero static card templates):
    - Root fields: `"accent": "amber"`, `"render_engine": "explainer_stage"`, `"bgm_style": "editorial_pulse"`
    - Every scene:
      - `"engine": "explainer_stage"`
      - `"style_id": "cinematic-explainer-film"` (or any style folder in `vendor/explainer-video/styles/`)
-     - `"visual_metaphor"` chosen from the 7 choreographed Three.js metaphors:
-       - `"neural_cube"` — crystalline AI compute cube cracking open into a golden core
-       - `"domino_crash"` — row of monolith dominoes toppling at `anchor_word`
-       - `"vault_vs_file"` — locked opaque API vault contrasted with an open floating file slab
-       - `"gap_collapse"` — tall closed benchmark bar converging with an open bar (`8% → 1.7%`)
-       - `"exploded_layers"` — stacked translucent glass layers separating vertically (weights vs hidden data)
-       - `"infra_network"` — orbiting compute nodes connected by glowing energy conduits
-       - `"orbital_ecosystem"` — glowing planetary core ringed by orbiting developer/hardware satellites
-     - `"visual_cue"` — 1–3 punchy uppercase words shown in the clean floating badge (e.g. `"$500B GONE"`, `"FILE vs API"`, `"WEIGHTS ≠ SOURCE"`)
+     - `"visual_metaphor"` chosen to physically match the subject (never reuse AI cubes for aviation/physics!):
+       - **Aviation / Flight / Aerodynamics:**
+         - `"aircraft_hover"` — sculpted 3D airliner suspended mid-frame with gravity vs upward lift shock ring on `anchor_word`
+         - `"four_forces"` — 3D airliner surrounded by animated `LIFT`, `WEIGHT`, `THRUST`, `DRAG` 3D vector arrows
+         - `"jet_thrust"` — close-up spinning turbofans, exhaust particles, forward thrust vs vertical wing lift
+         - `"airfoil_lift"` — 3D cambered wing cross-section with accelerated upper airflow streamlines + rising lift arrows
+         - `"stall_vortex"` — 3D wing pitching past critical angle until streamlines break into swirling stall vortices
+         - `"cruise_balance"` — 3D airliner gliding smoothly along horizon ribbons with balanced opposing force arrows
+         - `"flight_climb"` — 3D airliner banking and climbing with glowing wingtip contrails
+       - **Space / Physics / General Science:**
+         - `"rocket_launch"` — 3D two-stage rocket igniting exhaust plume and lifting off on `anchor_word`
+         - `"balance_scale"` — 3D precision fulcrum beam weighing two glowing masses and tipping on `anchor_word`
+         - `"wave_field"` — 3D undulating harmonic wave field surging on `anchor_word`
+       - **AI / Software / Markets:**
+         - `"neural_cube"` — crystalline AI compute cube cracking open into a golden core
+         - `"domino_crash"` — row of monolith dominoes toppling at `anchor_word`
+         - `"vault_vs_file"` — locked opaque API vault contrasted with an open floating file slab
+         - `"gap_collapse"` — tall closed benchmark bar converging with an open bar (`8% → 1.7%`)
+         - `"exploded_layers"` — stacked translucent glass layers separating vertically (weights vs hidden data)
+         - `"infra_network"` — orbiting compute nodes connected by glowing energy conduits
+         - `"orbital_ecosystem"` — glowing planetary core ringed by orbiting developer/hardware satellites
+     - `"visual_cue"` — 1–3 punchy uppercase words shown in the clean floating badge (e.g. `"4 FORCES"`, `"WINGS LIFT"`, `"STALL"`, `"FREE"`, `"$500B GONE"`)
      - `"anchor_word"` — **exact lowercase word present inside `narration`** where the 3D metaphor triggers its climax burst / camera punch!
      - `"sfx_events"` — `[{ "t": 0.2, "sfx": "whoosh", "gain": 0.6 }, ...]` using allowed cues (`whoosh`, `pop`, `riser`, `chime`, `radar_ping`, `paper_flip`, `data_tick`, `glitch`, `shutter`, `stamp`, `impact`, `ping`).
 5. **Show the Catch (Monetization & Originality)**

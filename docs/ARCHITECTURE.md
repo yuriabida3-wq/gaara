@@ -18,16 +18,12 @@ This document records the technical architecture, audio/TTS engineering, render 
 ---
 
 ## 2. Upgraded ExplainerStage & Continuous 3D Engine (v4)
-- **Zero Static Card Slop:** Replaced legacy flat-card `editorial-stage-pro` templates and the old blue `CinemaStage` preview with **`cinematic-explainer-film`**, a continuous Three.js PBR WebGL stage (`#0C0B0A` dark cinema void, warm `#F59E0B` amber/tungsten studio lighting, ACES Filmic tone mapping, soft shadows).
-- **7 Voice-Synced 3D Visual Metaphors:**
-  1. `neural_cube` — glass AI cube cracking open to reveal a pulsing core
-  2. `domino_crash` — standing monoliths toppling on impact
-  3. `vault_vs_file` — sealed proprietary vault beside an open runnable weight slab
-  4. `gap_collapse` — converging 3D benchmark bars (`8% → 1.7%`)
-  5. `exploded_layers` — glass weights separating from locked training-data layers
-  6. `infra_network` — interconnected compute nodes + energy beams
-  7. `orbital_ecosystem` — planetary hub with orbiting satellites
-- **Word-Level Anchor Sync (`pipeline/04_explainer_scene.mjs`):** Normalizes absolute timestamps from `out/audio/timings.json` into scene-local `words[]`, highlights captions word-by-word, and fires each 3D metaphor's climax burst cleanly on `scene.anchor_word`.
+- **Zero Static Card Slop & Solid Studio Backdrop:** Replaced legacy flat-card templates and dark patchy voids with **`cinematic-explainer-film`**, a continuous Three.js PBR WebGL stage rendered over an opaque solid matte `#181A20` studio background (`preserveDrawingBuffer: true`, `SRGBColorSpace`, contact shadow-catcher ground, warm `#F59E0B` amber/tungsten lighting, ACES Filmic tone mapping).
+- **17 Topic-Matched Voice-Synced 3D Visual Metaphors:**
+  - **Aviation & Aerodynamics (7):** `aircraft_hover`, `four_forces`, `jet_thrust`, `airfoil_lift`, `stall_vortex`, `cruise_balance`, `flight_climb`
+  - **Space & Physics (3):** `rocket_launch`, `balance_scale`, `wave_field`
+  - **AI, Software & Markets (7):** `neural_cube`, `domino_crash`, `vault_vs_file`, `gap_collapse`, `exploded_layers`, `infra_network`, `orbital_ecosystem`
+- **Topic-Aware Routing & Word-Level Anchor Sync (`pipeline/04_explainer_scene.mjs`):** Automatically routes aviation/physics topics to domain-appropriate 3D metaphors even when an external LLM picked a generic enum, normalizes timestamps from `out/audio/timings.json` into scene-local `words[]`, highlights captions word-by-word, and fires each 3D metaphor's climax burst cleanly on `scene.anchor_word`.
 
 ---
 

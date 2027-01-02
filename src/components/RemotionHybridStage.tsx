@@ -50,11 +50,13 @@ function encodeBase64UrlJson(obj: unknown): string {
 
 const ExplainerStageFrame: React.FC<{
   scene: EpisodeScene;
+  episodeTopic: string;
+  episodeTitle: string;
   aspect: AspectRatio;
   accent: AccentTheme;
   localSec: number;
   showCaptions: boolean;
-}> = ({ scene, aspect, accent, localSec, showCaptions }) => {
+}> = ({ scene, episodeTopic, episodeTitle, aspect, accent, localSec, showCaptions }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -68,6 +70,8 @@ const ExplainerStageFrame: React.FC<{
     const scenePayload = {
       id: scene.id,
       type: scene.type,
+      topic: episodeTopic,
+      title: episodeTitle,
       style_id: styleId,
       visual_metaphor: scene.visual_metaphor || scene.data?.visual_metaphor || '',
       chapter: scene.chapter || '',
@@ -80,7 +84,7 @@ const ExplainerStageFrame: React.FC<{
       duration: durSec,
       accentHex: STAGE_ACCENT_HEX[accent] || '#F59E0B',
       secondaryHex: '#FB7185',
-      bg: '#09090B',
+      bg: '#181A20',
       overlay: true,
       showHeadline: !isCinematic,
       showCaptions,
@@ -92,7 +96,7 @@ const ExplainerStageFrame: React.FC<{
         ? `&payload=${encodeURIComponent(scene.style_payload.encoded)}`
         : '';
     return `/explainer/styles/${id}/demo/index.html?aspect=${encodeURIComponent(aspect)}&capture=1&fit=1${encodedPayload}&scene=${encodeURIComponent(encodedScene)}`;
-  }, [styleId, scene, aspect, accent, durSec, isCinematic, showCaptions]);
+  }, [styleId, scene, episodeTopic, episodeTitle, aspect, accent, durSec, isCinematic, showCaptions]);
 
   useEffect(() => {
     let settled = false;
@@ -133,7 +137,7 @@ const ExplainerStageFrame: React.FC<{
   }, [localSec, ready, durSec]);
 
   return (
-    <div className="relative w-full h-full bg-[#0b0b0c] overflow-hidden">
+    <div className="relative w-full h-full bg-[#181A20] overflow-hidden">
       <iframe
         ref={iframeRef}
         src={demoSrc}
@@ -142,7 +146,7 @@ const ExplainerStageFrame: React.FC<{
         sandbox="allow-scripts allow-same-origin"
       />
       {!ready && (
-        <div className="absolute inset-0 bg-[#0b0b0c] flex flex-col items-center justify-center gap-2 text-center p-6 pointer-events-none">
+        <div className="absolute inset-0 bg-[#181A20] flex flex-col items-center justify-center gap-2 text-center p-6 pointer-events-none">
           <p className="text-sm font-medium text-stone-100">
             {failed ? 'Scene could not load' : `Loading ${styleId}`}
           </p>
@@ -159,16 +163,20 @@ const ExplainerStageFrame: React.FC<{
 
 const ExplainerSceneView: React.FC<{
   scene: EpisodeScene;
+  episodeTopic: string;
+  episodeTitle: string;
   aspect: AspectRatio;
   accent: AccentTheme;
   showCaptions: boolean;
-}> = ({ scene, aspect, accent, showCaptions }) => {
+}> = ({ scene, episodeTopic, episodeTitle, aspect, accent, showCaptions }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   return (
-    <AbsoluteFill style={{ backgroundColor: '#0B0B0C' }}>
+    <AbsoluteFill style={{ backgroundColor: '#181A20' }}>
       <ExplainerStageFrame
         scene={scene}
+        episodeTopic={episodeTopic}
+        episodeTitle={episodeTitle}
         aspect={aspect}
         accent={accent}
         localSec={frame / fps}
@@ -199,6 +207,8 @@ const UpgradedStageComposition: React.FC<StageCompProps> = ({
           <Series.Sequence key={scene.id} durationInFrames={frames}>
             <ExplainerSceneView
               scene={scene}
+              episodeTopic={episode.topic || ''}
+              episodeTitle={episode.title || ''}
               aspect={aspect}
               accent={accent}
               showCaptions={showCaptions}

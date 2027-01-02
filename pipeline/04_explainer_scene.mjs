@@ -15,7 +15,7 @@ const ACCENT_HEX = {
   cyan: '#F59E0B', // Neutralize legacy blue/cyan theme to warm editorial amber
 };
 
-const VALID_METAPHORS = new Set([
+const LEGACY_AI_METAPHORS = new Set([
   'neural_cube',
   'domino_crash',
   'vault_vs_file',
@@ -25,9 +25,49 @@ const VALID_METAPHORS = new Set([
   'orbital_ecosystem',
 ]);
 
-function inferMetaphor(scene) {
-  const explicit = scene.visual_metaphor || scene.data?.visual_metaphor;
+const VALID_METAPHORS = new Set([
+  ...LEGACY_AI_METAPHORS,
+  'aircraft_hover',
+  'four_forces',
+  'jet_thrust',
+  'airfoil_lift',
+  'stall_vortex',
+  'cruise_balance',
+  'flight_climb',
+  'rocket_launch',
+  'balance_scale',
+  'wave_field',
+]);
+
+const AVIATION_RE =
+  /\b(aeroplanes?|airplanes?|aircraft|airfoils?|aerodynamics?|aviation|wingspan|jet\s+engines?|stalls?|four\s+forces|4\s+forces|thrust\s+(?:and|vs|beats)\s+drag|lift\s+and\s+drag|stays?\s+(?:in\s+the\s+sky|up)|wings?\s+(?:do|make|lift)|planes?\s+(?:fly|cruise|fall))\b/i;
+const ROCKET_RE = /\b(starship|spacex|rocket|booster|raptor|liftoff|re-?entry|propellant)\b/i;
+
+function inferMetaphor(scene, ep) {
+  const explicit = String(scene.visual_metaphor || scene.data?.visual_metaphor || '').trim();
+  const domainText = `${ep?.topic || ''} ${ep?.title || ''} ${scene.id || ''} ${scene.chapter || ''} ${scene.data?.headline || ''} ${scene.data?.subline || ''} ${scene.visual_cue || ''} ${scene.narration || ''}`.toLowerCase();
+
+  if (explicit && VALID_METAPHORS.has(explicit) && !LEGACY_AI_METAPHORS.has(explicit)) {
+    return explicit;
+  }
+
+  if (AVIATION_RE.test(domainText)) {
+    const beat = `${scene.id || ''} ${scene.chapter || ''} ${scene.data?.headline || ''} ${scene.data?.subline || ''} ${scene.visual_cue || ''} ${scene.narration || ''}`.toLowerCase();
+    if (/\b(stall|steep|steeply|critical angle|breaks?\s+away|vortex)\b/.test(beat)) return 'stall_vortex';
+    if (/\b(wings?|airfoil|camber|bend\s+air|pressure\s+underneath|wings\s+make\s+lift)\b/.test(beat)) return 'airfoil_lift';
+    if (/\b(balance|balanced|cruis(?:e|ing|es)|steady\s+flight|smoothly)\b/.test(beat)) return 'cruise_balance';
+    if (/\b(four\s+forces|4\s+forces|fighting)\b/.test(beat)) return 'four_forces';
+    if (/\b(outro|your\s+turn|did\s+you\s+know|did\s+you\s+think|climb)\b/.test(beat)) return 'flight_climb';
+    if (/\b(thrust|engines?\s+push|turbofan|propel|jet)\b/.test(beat)) return 'jet_thrust';
+    return 'aircraft_hover';
+  }
+
+  if (ROCKET_RE.test(domainText) && (!explicit || LEGACY_AI_METAPHORS.has(explicit))) {
+    return 'rocket_launch';
+  }
+
   if (explicit && VALID_METAPHORS.has(explicit)) return explicit;
+
   const key = `${scene.id || ''} ${scene.type || ''} ${scene.data?.headline || ''} ${scene.visual_cue || ''}`.toLowerCase();
   if (/wipeout|crash|500b|drop|domino|lost/.test(key)) return 'domino_crash';
   if (/api|file|vs|battle|closed|open/.test(key)) return 'vault_vs_file';
@@ -35,6 +75,8 @@ function inferMetaphor(scene) {
   if (/catch|weight|source|layer|audit|hidden/.test(key)) return 'exploded_layers';
   if (/infra|linux|network|chip|node|hardware/.test(key)) return 'infra_network';
   if (/ecosystem|globe|world|closing|verdict|orbit/.test(key)) return 'orbital_ecosystem';
+  if (/scale|balance|compare|versus|tradeoff/.test(key)) return 'balance_scale';
+  if (/wave|frequency|signal|sound|resonance|energy/.test(key)) return 'wave_field';
   return 'neural_cube';
 }
 
@@ -92,11 +134,13 @@ const requestedStyle = scene.style_id || DEFAULT_STYLE;
 const styleExists = fs.existsSync(path.join('vendor', 'explainer-video', 'styles', requestedStyle, 'demo', 'index.html'));
 const resolvedStyle = styleExists ? requestedStyle : DEFAULT_STYLE;
 const isCinematic = resolvedStyle === DEFAULT_STYLE;
-const metaphor = inferMetaphor(scene);
+const metaphor = inferMetaphor(scene, ep);
 
 const payload = {
   id: scene.id,
   type: scene.type,
+  topic: ep.topic || '',
+  title: ep.title || '',
   style_id: resolvedStyle,
   visual_metaphor: metaphor,
   chapter: scene.chapter || '',
@@ -110,7 +154,7 @@ const payload = {
   duration: Number(Math.max(1.5, duration).toFixed(3)),
   accentHex: ACCENT_HEX[ep.accent] || (typeof ep.accent === 'string' && ep.accent.startsWith('#') ? ep.accent : '#F59E0B'),
   secondaryHex: '#FB7185',
-  bg: '#09090B',
+  bg: '#181A20',
   overlay: true,
   showHeadline: !isCinematic,
   showCaptions: true,
