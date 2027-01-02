@@ -27,6 +27,7 @@ interface StudioTabProps {
   onEpisodeGenerated: (ep: Episode) => void;
   onResetSample: () => void;
   onLoadOpenSource40s?: () => void;
+  onLoadGrok5Claude?: () => void;
   onLoadHelium: () => void;
   onLoadStarship: () => void;
   onLoadFable: () => void;
@@ -55,6 +56,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onEpisodeGenerated,
   onResetSample,
   onLoadOpenSource40s,
+  onLoadGrok5Claude,
   onLoadHelium,
   onLoadStarship,
   onLoadFable,
@@ -64,6 +66,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
 }) => {
   const [inputMode, setInputMode] = useState<'notes' | 'repo'>('notes');
   const [repoInput, setRepoInput] = useState('doorlessai/explainer-video');
+  const [directorDuration, setDirectorDuration] = useState<number>(40);
   const [notes, setNotes] = useState(STARTER_NOTES);
   const [topic, setTopic] = useState('');
   const [format, setFormat] = useState<EpisodeFormat>(episode.format);
@@ -162,7 +165,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
         body: JSON.stringify({
           topic: topic.trim() || 'Open-source AI and the future of AI',
           notes: notes === STARTER_NOTES ? '' : notes.trim(),
-          targetDurationSec: 40,
+          targetDurationSec: directorDuration,
           accent: accent === 'cyan' ? 'amber' : accent,
         }),
       });
@@ -391,15 +394,27 @@ export const StudioTab: React.FC<StudioTabProps> = ({
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             {inputMode === 'notes' && (
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleDirectExplainer}
-                className="px-5 py-2.5 rounded-lg text-sm font-semibold text-[#09090b] flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap bg-amber-400"
-              >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                Direct 40s Animated Explainer (Gemini)
-              </button>
+              <>
+                <select
+                  aria-label="Director length"
+                  value={directorDuration}
+                  onChange={(e) => setDirectorDuration(Number(e.target.value))}
+                  className="rounded-lg bg-[#050811] border border-white/15 px-3 py-2.5 text-xs font-medium text-amber-200 focus:outline-none focus:border-amber-400/50"
+                >
+                  <option value={40}>40s Explainer</option>
+                  <option value={90}>90s Deep Dive</option>
+                  <option value={150}>150s (2m30s) Story</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleDirectExplainer}
+                  className="px-5 py-2.5 rounded-lg text-sm font-semibold text-[#09090b] flex items-center justify-center gap-2 transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap bg-amber-400"
+                >
+                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Direct {directorDuration}s Animated Explainer (Gemini)
+                </button>
+              </>
             )}
             <button
               type="submit"
@@ -411,6 +426,15 @@ export const StudioTab: React.FC<StudioTabProps> = ({
                 ? inputMode === 'repo' ? 'Ingesting...' : 'Generating...'
                 : inputMode === 'repo' ? 'Build Repo Explainer' : 'Full Episode JSON'}
             </button>
+            {onLoadGrok5Claude && (
+              <button
+                type="button"
+                onClick={onLoadGrok5Claude}
+                className="px-4 py-2.5 rounded-lg text-sm font-medium text-rose-200 border border-rose-400/50 bg-rose-500/15 hover:bg-rose-500/25 transition-colors whitespace-nowrap"
+              >
+                Grok 5 vs Claude (2m30s)
+              </button>
+            )}
             {onLoadOpenSource40s && (
               <button
                 type="button"

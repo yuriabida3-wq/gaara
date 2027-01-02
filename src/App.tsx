@@ -7,6 +7,7 @@ import { CLAUDE_FABLE_EPISODE } from './data/claudeFableEpisode.ts';
 import { OPTIMUS_EPISODE } from './data/optimusEpisode.ts';
 import { OPTIMUS_HYBRID_STRESS_EPISODE } from './data/hybridStressEpisode.ts';
 import { OPEN_SOURCE_40S_EPISODE } from './data/openSource40sEpisode.ts';
+import { GROK5_CLAUDE_EPISODE } from './data/grok5VsClaudeEpisode.ts';
 import { validateEpisode } from './lib/validate.ts';
 import type { AccentTheme, AspectRatio, BgmStyle, Episode, StyleCatalogEntry } from './types/episode.ts';
 import { StudioTab } from './components/StudioTab.tsx';
@@ -321,6 +322,10 @@ export default function App() {
             }}
             onLoadOpenSource40s={() => {
               setEpisode(OPEN_SOURCE_40S_EPISODE);
+              setAspect('16:9');
+            }}
+            onLoadGrok5Claude={() => {
+              setEpisode(GROK5_CLAUDE_EPISODE);
               setAspect('16:9');
             }}
             onLoadHybridStress={() => {

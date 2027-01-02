@@ -125,6 +125,9 @@ const EPISODE_RESPONSE_SCHEMA = {
           backdrop_theme: { type: 'string', enum: ['auto', 'studio', 'space', 'ai', 'finance', 'nature'] },
           broll_query: { type: 'string' },
           media_kind: { type: 'string', enum: ['auto', 'photo', 'video'] },
+          visual_metaphor: { type: 'string' },
+          visual_cue: { type: 'string' },
+          anchor_word: { type: 'string' },
           source_ids: { type: 'array', items: { type: 'string' } },
           narration: { type: 'string' },
           data: {
@@ -1006,11 +1009,36 @@ ${notes}`,
       }
       const episode = JSON.parse(rawText.replace(/^```(?:json)?\s*|\s*```$/g, '').trim());
       episode.format = format;
-      episode.accent = accent;
+      episode.accent = accent === 'cyan' ? 'amber' : accent;
       episode.style_blueprint = styleBlueprint;
       episode.voice_mode = voiceMode;
+      episode.render_engine = 'explainer_stage';
+      episode.bgm_style = episode.bgm_style || 'editorial_pulse';
       if (signatureTest && !episode.signature_test) episode.signature_test = signatureTest;
       episode.is_demo = false;
+      if (Array.isArray(episode.scenes)) {
+        episode.scenes = episode.scenes.map((sc: Record<string, unknown>, i: number) => {
+          const dur = Math.max(3.5, Math.min(12, Number(sc.duration_sec) || 6.0));
+          const metaphor = EXPLAINER_METAPHORS.includes(sc.visual_metaphor as (typeof EXPLAINER_METAPHORS)[number])
+            ? String(sc.visual_metaphor)
+            : EXPLAINER_METAPHORS[i % EXPLAINER_METAPHORS.length];
+          const dataObj = (sc.data && typeof sc.data === 'object' ? sc.data : {}) as Record<string, unknown>;
+          return {
+            ...sc,
+            duration_sec: Number(dur.toFixed(1)),
+            engine: 'explainer_stage',
+            style_id: 'cinematic-explainer-film',
+            visual_metaphor: metaphor,
+            sfx_events: Array.isArray(sc.sfx_events) && sc.sfx_events.length > 0
+              ? sc.sfx_events
+              : [
+                  { t: 0.15, sfx: i === 0 ? 'riser' : 'whoosh', gain: 0.55 },
+                  { t: Number(Math.max(0.8, dur * 0.62).toFixed(2)), sfx: sc.sfx === 'impact' ? 'impact' : 'chime', gain: 0.78 },
+                ],
+            data: { ...dataObj, visual_metaphor: metaphor },
+          };
+        });
+      }
       return res.json({ episode });
     } catch (err) {
       const msg = (err as Error)?.message || 'Failed to generate episode.';
@@ -1036,10 +1064,25 @@ ${notes}`,
     'rocket_launch',
     'balance_scale',
     'wave_field',
+    'vs_showdown',
+    'benchmark_bars',
+    'timeline_track',
+    'looped_neural',
+    'distillation_flow',
+    'money_web',
+    'evidence_split',
   ] as const;
 
-  const EXPLAINER_DIRECTOR_SYSTEM = `You are a Cinematic 3D Explainer Director creating a tight ~40-second continuous animated explainer (NO static cards, NO bullet screenshots, NO fluff intros).
-Each scene is rendered in Three.js on a solid matte #181A20 studio background using a topic-matched 3D visual metaphor:
+  const EXPLAINER_DIRECTOR_SYSTEM = `You are a Cinematic 3D Explainer Director creating a continuous animated 3D explainer video (40s to 150s+; NO static cards, NO walls of text, NO fluff intros).
+Each scene renders in Three.js over a rich, theme-tuned cool solid studio backdrop using a topic-matched 3D visual metaphor:
+Comparisons, Data, Stories & Arguments:
+- vs_showdown: glowing head-to-head 3D duel towers with crackling arc bridge (populate data.left and data.right)
+- benchmark_bars: sequential 3D illuminated bar chart rising with exact numeric labels (populate data.rows[])
+- timeline_track: 3D kinetic timeline spine with lighting milestone crystals (populate data.steps[])
+- evidence_split: 3 structured audit slabs showing PROVEN FACTS vs REPORTED CLAIMS vs DISPUTED (or Opinion vs Counterargument)
+- money_web: public rivalry conflict sparks on upper tier vs billion-dollar compute bridge below
+- distillation_flow: source outputs streaming toward a red ToS security gate & bypass arc
+- looped_neural: iterative looped-transformer rings cycling tokens for depth without bloated weights
 Aviation / Flight / Aerodynamics:
 - aircraft_hover: sculpted 3D airliner suspended mid-frame with gravity vs upward lift shock ring on anchor_word
 - four_forces: 3D airliner with 4 animated vector arrows (LIFT, WEIGHT, THRUST, DRAG) snapping into place
@@ -1062,14 +1105,12 @@ AI / Software / Markets:
 - orbital_ecosystem: rotating faceted 3D globe with golden orbital arcs and satellites
 
 STRICT RULES:
-1. Total runtime of all scenes summed MUST be between 36 and 44 seconds (target 6-7 scenes of ~5.5-6.5s each).
-2. ALWAYS choose metaphors that physically depict the topic (e.g. use aircraft_hover/four_forces/jet_thrust/airfoil_lift/stall_vortex/cruise_balance/flight_climb for planes/flight, rocket_launch for space, balance_scale/wave_field for physics). Never use AI cubes for aeroplanes! Assign a DIFFERENT visual_metaphor to consecutive scenes.
-3. Choose anchor_word to be a SINGLE spoken word that literally appears in that scene's narration — the 3D impact animation and visual_cue slam fire on the EXACT millisecond that word is spoken!
-4. Keep visual_cue super punchy (1-3 words, e.g. "4 FORCES", "WINGS LIFT", "STALL", "FREE", "$500B GONE").
-5. Write crisp spoken narration (10-18 words per scene, natural rhythm, zero "welcome back" / "in this video").
-6. Include honest cited sources in sources[] (use URLs from notes if provided, otherwise https://example.com/source-needed and note in label).
-7. Include at least one data.caveat explaining the real catch/trade-off.
-8. Every non-bumper scene must cite valid source_ids from sources[]. Never repeat the same scene type back-to-back.`;
+1. Hit the requested target runtime tightly (each scene 5.0-7.5s, e.g. ~7 scenes for 40s or ~22-25 scenes for 150s / 2m30s).
+2. ALWAYS choose metaphors that physically depict the topic (vs_showdown, benchmark_bars, timeline_track, looped_neural, distillation_flow, money_web, evidence_split, or domain metaphors like aircraft_hover/rocket_launch). Never repeat the same visual_metaphor OR scene type back-to-back!
+3. Choose anchor_word to be a SINGLE lowercase word that literally appears in that scene's narration — the 3D climax animation and visual_cue slam fire on the EXACT millisecond that word is spoken!
+4. Keep visual_cue super punchy (1-3 words, e.g. "1.8T LOOPED", "60 INDEX", "WHAT'S PROVEN", "YOUR TURN").
+5. Write crisp, simple, natural spoken English (12-22 words per scene; open with a strong 5s hook; introduce a fresh question or surprise every 20-30s; separate proven facts from reported claims and each side's stance; end with an explicit opinion + counterargument + comment question; zero invented quotes/numbers; zero "welcome back" / "in this video").
+6. Include verified sources in sources[] and cite valid source_ids[] in every non-bumper scene, plus >= 1 data.caveat.`;
 
   const EXPLAINER_DIRECTOR_SCHEMA = {
     type: 'object',
@@ -1146,6 +1187,56 @@ STRICT RULES:
                 headline: { type: 'string' },
                 subline: { type: 'string' },
                 caveat: { type: 'string' },
+                left: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    subtitle: { type: 'string' },
+                    metric_label: { type: 'string' },
+                    value: { type: 'number' },
+                    max_value: { type: 'number' },
+                    unit: { type: 'string' },
+                    winner: { type: 'boolean' },
+                  },
+                },
+                right: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    subtitle: { type: 'string' },
+                    metric_label: { type: 'string' },
+                    value: { type: 'number' },
+                    max_value: { type: 'number' },
+                    unit: { type: 'string' },
+                    winner: { type: 'boolean' },
+                  },
+                },
+                rows: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      label: { type: 'string' },
+                      value: { type: 'number' },
+                      max_value: { type: 'number' },
+                      unit: { type: 'string' },
+                      highlight: { type: 'boolean' },
+                      note: { type: 'string' },
+                    },
+                  },
+                },
+                steps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      date: { type: 'string' },
+                      title: { type: 'string' },
+                      detail: { type: 'string' },
+                      active: { type: 'boolean' },
+                    },
+                  },
+                },
               },
               required: ['eyebrow', 'headline', 'subline'],
             },
@@ -1173,12 +1264,12 @@ STRICT RULES:
   app.post('/api/direct-explainer', async (req, res) => {
     const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
-    const targetDurationSec = Math.max(25, Math.min(90, Number(req.body?.targetDurationSec) || 40));
+    const targetDurationSec = Math.max(25, Math.min(240, Number(req.body?.targetDurationSec) || 40));
     const accent = ['amber', 'red', 'violet'].includes(req.body?.accent) ? req.body.accent : 'amber';
 
     if (!topic && notes.length < 20) {
       return res.status(400).json({
-        error: 'Provide a topic or at least 20 characters of notes to direct a 40s animated explainer.',
+        error: 'Provide a topic or at least 20 characters of notes to direct a 3D animated explainer.',
       });
     }
 

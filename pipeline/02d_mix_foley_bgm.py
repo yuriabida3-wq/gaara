@@ -304,7 +304,7 @@ def mix_with_ffmpeg(bgm_path: Path, sfx_path: Path, voice_path: str | None, out_
         ]
     if "-nostdin" not in cmd:
         cmd = [cmd[0], "-nostdin", *cmd[1:]]
-    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, timeout=60.0)
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, timeout=180.0)
 
 
 def main() -> None:

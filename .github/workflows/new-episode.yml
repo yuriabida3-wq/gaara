@@ -32,13 +32,22 @@ on:
       accent:
         description: 'Color accent'
         required: true
-        default: 'cyan'
+        default: 'amber'
         type: choice
         options:
-          - cyan
-          - red
           - amber
+          - red
           - violet
+          - cyan
+      duration:
+        description: 'Target episode runtime (seconds)'
+        required: false
+        default: '40'
+        type: choice
+        options:
+          - '40'
+          - '90'
+          - '150'
 
 permissions:
   contents: write
@@ -69,7 +78,8 @@ jobs:
             --source-urls "${{ inputs.source_urls }}" \
             --notes "${{ inputs.notes }}" \
             --format "${{ inputs.format }}" \
-            --accent "${{ inputs.accent }}"
+            --accent "${{ inputs.accent }}" \
+            --duration "${{ inputs.duration }}"
 
       - name: Validate episode schema & retention
         run: |

@@ -665,9 +665,15 @@ def main() -> None:
     print(f"[footage] Manifest ready with {len(manifest_scenes)} sliced clip(s): {manifest_path}")
     has_explicit_clips = any(bool(sc.get("footage_clip")) for sc in episode.get("scenes", []))
     if not manifest_scenes and (real_videos or has_explicit_clips):
-        raise SystemExit(
-            f"[footage] ERROR: No footage clips were made for {ep_path} "
-            f"(mode={args.mode}, aspect={args.aspect}). Check clip entries, source files, and FFmpeg output."
+        if args.mode == "manual_only" or real_videos:
+            raise SystemExit(
+                f"[footage] ERROR: No footage clips were made for {ep_path} "
+                f"(mode={args.mode}, aspect={args.aspect}). Check clip entries, source files, and FFmpeg output."
+            )
+        print(
+            f"[footage] WARN: No local source video files exist for {ep_path} (mode={args.mode}); "
+            "continuing with pure ExplainerStage visuals.",
+            file=sys.stderr,
         )
 
 

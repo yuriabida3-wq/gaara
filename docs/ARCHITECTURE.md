@@ -13,17 +13,18 @@ This document records the technical architecture, audio/TTS engineering, render 
 - **Local / Studio Web App (`server.ts` + Vite React SPA):** Script authoring, Gemini Visual Director (`POST /api/direct-explainer`), GitHub Repo Ingestion (`POST /api/repo-ingest`), interactive 133-style **ExplainerStage** gallery, live 16:9 / 9:16 3D preview (`RemotionHybridStage`), JSON editor, and `Charon` / `Fenrir` voice auditioning (`POST /api/tts-audition`).
 - **Cloud Render Pipeline (`.github/workflows/render-episode.yml`):**
   - Runs across parallel Ubuntu GitHub Actions runners (`max-parallel: 10`) using Playwright Chromium + Three.js (`vendor/explainer-video/core/render/render-video.mjs`) + FFmpeg + GitHub Releases.
-  - Strict timeout guards prevent hung jobs (`prepare: 15m`, audio generation step: `6m` / `240s` hard `timeout`, `render_scenes: 20m`, `stitch_and_release: 15m`).
+  - Strict timeout guards prevent hung jobs (`prepare: 20m`, audio generation step: `10m` / `480s` hard `timeout`, `render_scenes: 25m`, `stitch_and_release: 20m`). Also cleanly handles legacy empty B-roll directories when `footage_mode: auto`.
 
 ---
 
-## 2. Upgraded ExplainerStage & Continuous 3D Engine (v4)
-- **Zero Static Card Slop & Solid Studio Backdrop:** Replaced legacy flat-card templates and dark patchy voids with **`cinematic-explainer-film`**, a continuous Three.js PBR WebGL stage rendered over an opaque solid matte `#181A20` studio background (`preserveDrawingBuffer: true`, `SRGBColorSpace`, contact shadow-catcher ground, warm `#F59E0B` amber/tungsten lighting, ACES Filmic tone mapping).
-- **17 Topic-Matched Voice-Synced 3D Visual Metaphors:**
+## 2. Upgraded ExplainerStage & Continuous 3D Engine (v5)
+- **Zero Static Card Slop & Cool Solid Architectural Backdrop:** Replaced legacy flat-card templates with **`cinematic-explainer-film`**, a continuous Three.js PBR WebGL stage rendered over domain-tuned opaque solid matte studio backdrops (`#191522` rivalry/debate, `#131926` AI/benchmark, `#141D1B` finance, `#141B26` aviation, `#161923` default) with a brushed dark studio plinth, animated calibration rings, and subtle architectural vertical backdrop light bars (`preserveDrawingBuffer: true`, `SRGBColorSpace`, ACES Filmic tone mapping).
+- **24 Topic-Matched Voice-Synced 3D Visual Metaphors:**
+  - **Rivalry, News, Debates, Timelines & Benchmarks (7):** `vs_showdown`, `benchmark_bars`, `timeline_track`, `looped_neural`, `distillation_flow`, `money_web`, `evidence_split`
   - **Aviation & Aerodynamics (7):** `aircraft_hover`, `four_forces`, `jet_thrust`, `airfoil_lift`, `stall_vortex`, `cruise_balance`, `flight_climb`
   - **Space & Physics (3):** `rocket_launch`, `balance_scale`, `wave_field`
   - **AI, Software & Markets (7):** `neural_cube`, `domino_crash`, `vault_vs_file`, `gap_collapse`, `exploded_layers`, `infra_network`, `orbital_ecosystem`
-- **Topic-Aware Routing & Word-Level Anchor Sync (`pipeline/04_explainer_scene.mjs`):** Automatically routes aviation/physics topics to domain-appropriate 3D metaphors even when an external LLM picked a generic enum, normalizes timestamps from `out/audio/timings.json` into scene-local `words[]`, highlights captions word-by-word, and fires each 3D metaphor's climax burst cleanly on `scene.anchor_word`.
+- **Topic-Aware Routing & Word-Level Anchor Sync (`pipeline/04_explainer_scene.mjs`):** Routes debates, benchmarks (`rows[]`), timelines (`steps[]`), AI, aviation, and physics to domain-appropriate 3D metaphors, projects dynamic 3D callout labels into crisp floating HUD tags, normalizes timestamps from `out/audio/timings.json` into scene-local `words[]`, and fires each 3D metaphor's climax burst cleanly on `scene.anchor_word`.
 
 ---
 

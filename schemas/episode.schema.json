@@ -169,7 +169,14 @@
               "flight_climb",
               "rocket_launch",
               "balance_scale",
-              "wave_field"
+              "wave_field",
+              "vs_showdown",
+              "benchmark_bars",
+              "timeline_track",
+              "looped_neural",
+              "distillation_flow",
+              "money_web",
+              "evidence_split"
             ]
           },
           "visual_cue": { "type": "string", "maxLength": 48 },
@@ -279,7 +286,14 @@
                   "flight_climb",
                   "rocket_launch",
                   "balance_scale",
-                  "wave_field"
+                  "wave_field",
+                  "vs_showdown",
+                  "benchmark_bars",
+                  "timeline_track",
+                  "looped_neural",
+                  "distillation_flow",
+                  "money_web",
+                  "evidence_split"
                 ]
               },
               "left": {

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       episode_id:
-        description: 'Episode folder name (open-source-ai-40s, optimus-hybrid-demo, optimus-vs-figure03, claude-fable-52-review, starship-reusable, helium-vs-opus55, sample-ai-bench)'
+        description: 'Episode folder name (grok5-vs-claude-150s, how-aeroplanes-fly-40s, open-source-ai-40s, or any episodes/<id>)'
         required: true
-        default: 'open-source-ai-40s'
+        default: 'grok5-vs-claude-150s'
       mode:
         description: 'preview (fast 24fps draft) or render (full 1080p MP4)'
         type: choice
@@ -65,7 +65,7 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       scenes: ${{ steps.plan.outputs.scenes }}
       aspects: ${{ steps.plan.outputs.aspects }}
@@ -202,7 +202,7 @@ jobs:
           if-no-files-found: error
 
       - name: Generate continuous voice master + exact word timings + procedural SFX
-        timeout-minutes: 6
+        timeout-minutes: 10
         env:
           PYTHONUNBUFFERED: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -210,13 +210,13 @@ jobs:
           GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Charon' }}
           ENABLE_WHISPER: ${{ inputs.enable_whisper && '1' || '0' }}
         run: |
-          timeout --kill-after=10 240 python3 -u pipeline/02_audio.py \
+          timeout --kill-after=10 480 python3 -u pipeline/02_audio.py \
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --out "out/audio" \
             --cache ".cache/tts"
           python3 -u -c 'import json; d=json.load(open("out/audio/timings.json")); print("[audio-summary]", {"duration": d.get("total_duration"), "providers": d.get("providers_used"), "fallback_reason": d.get("fallback_reason")})'
-          timeout --kill-after=5 60 pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
-          timeout --kill-after=5 90 python3 -u pipeline/02d_mix_foley_bgm.py \
+          timeout --kill-after=5 90 pip install --quiet numpy scipy || echo "warn: numpy/scipy unavailable, using stdlib fallback"
+          timeout --kill-after=5 180 python3 -u pipeline/02d_mix_foley_bgm.py \
             "episodes/${{ inputs.episode_id }}/episode.json" \
             --voice "out/audio/voice_master.wav" \
             --out "out/audio/master_foley.wav" \
@@ -254,7 +254,7 @@ jobs:
   render_scenes:
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -374,7 +374,7 @@ jobs:
   stitch_and_release:
     needs: [prepare, render_scenes]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 

@@ -25,8 +25,19 @@ const LEGACY_AI_METAPHORS = new Set([
   'orbital_ecosystem',
 ]);
 
+const NEW_EXPLAINER_METAPHORS = new Set([
+  'vs_showdown',
+  'benchmark_bars',
+  'timeline_track',
+  'looped_neural',
+  'distillation_flow',
+  'money_web',
+  'evidence_split',
+]);
+
 const VALID_METAPHORS = new Set([
   ...LEGACY_AI_METAPHORS,
+  ...NEW_EXPLAINER_METAPHORS,
   'aircraft_hover',
   'four_forces',
   'jet_thrust',
@@ -41,7 +52,7 @@ const VALID_METAPHORS = new Set([
 
 const AVIATION_RE =
   /\b(aeroplanes?|airplanes?|aircraft|airfoils?|aerodynamics?|aviation|wingspan|jet\s+engines?|stalls?|four\s+forces|4\s+forces|thrust\s+(?:and|vs|beats)\s+drag|lift\s+and\s+drag|stays?\s+(?:in\s+the\s+sky|up)|wings?\s+(?:do|make|lift)|planes?\s+(?:fly|cruise|fall))\b/i;
-const ROCKET_RE = /\b(starship|spacex|rocket|booster|raptor|liftoff|re-?entry|propellant)\b/i;
+const ROCKET_RE = /\b(starship|rocket|booster|raptor|liftoff|re-?entry|propellant)\b/i;
 
 function inferMetaphor(scene, ep) {
   const explicit = String(scene.visual_metaphor || scene.data?.visual_metaphor || '').trim();
@@ -62,22 +73,41 @@ function inferMetaphor(scene, ep) {
     return 'aircraft_hover';
   }
 
-  if (ROCKET_RE.test(domainText) && (!explicit || LEGACY_AI_METAPHORS.has(explicit))) {
+  if (ROCKET_RE.test(domainText) && !/\b(grok|claude|anthropic|distill|tainted)\b/.test(domainText) && (!explicit || LEGACY_AI_METAPHORS.has(explicit))) {
     return 'rocket_launch';
   }
 
   if (explicit && VALID_METAPHORS.has(explicit)) return explicit;
 
-  const key = `${scene.id || ''} ${scene.type || ''} ${scene.data?.headline || ''} ${scene.visual_cue || ''}`.toLowerCase();
+  if (Array.isArray(scene.data?.rows) && scene.data.rows.length >= 2) return 'benchmark_bars';
+  if (Array.isArray(scene.data?.steps) && scene.data.steps.length >= 2) return 'timeline_track';
+  if (scene.data?.left && scene.data?.right) return 'vs_showdown';
+
+  const key = `${scene.id || ''} ${scene.type || ''} ${scene.data?.headline || ''} ${scene.visual_cue || ''} ${scene.narration || ''}`.toLowerCase();
+  if (/distill|tos|terms|bypass|grok\s*bot|scrape|pipeline/.test(key)) return 'distillation_flow';
+  if (/loop(?:ed)?\s*transformer|trillion\s*param|iterative|layers?\s*reused/.test(key)) return 'looped_neural';
+  if (/billion|contract|cloud|rent|compute\s*deal|revenue|paradox|interdepend/.test(key)) return 'money_web';
+  if (/proven|reported|honest\s*take|counterargument|evidence|claim/.test(key)) return 'evidence_split';
   if (/wipeout|crash|500b|drop|domino|lost/.test(key)) return 'domino_crash';
-  if (/api|file|vs|battle|closed|open/.test(key)) return 'vault_vs_file';
-  if (/gap|collapse|chart|race|1\.7|percent|8%/.test(key)) return 'gap_collapse';
-  if (/catch|weight|source|layer|audit|hidden/.test(key)) return 'exploded_layers';
-  if (/infra|linux|network|chip|node|hardware/.test(key)) return 'infra_network';
-  if (/ecosystem|globe|world|closing|verdict|orbit/.test(key)) return 'orbital_ecosystem';
+  if (/api|file|vs|battle|rivalry|showdown/.test(key)) return 'vs_showdown';
+  if (/benchmark|index|score|chart|race|percent/.test(key)) return 'benchmark_bars';
+  if (/timeline|chronology|days\s*later|days\s*before|december|january/.test(key)) return 'timeline_track';
+  if (/catch|weight|source|layer|audit|hidden|tainted/.test(key)) return 'exploded_layers';
+  if (/infra|linux|network|chip|node|hardware|gpu/.test(key)) return 'infra_network';
+  if (/ecosystem|globe|world|closing|verdict|orbit|comments/.test(key)) return 'orbital_ecosystem';
   if (/scale|balance|compare|versus|tradeoff/.test(key)) return 'balance_scale';
   if (/wave|frequency|signal|sound|resonance|energy/.test(key)) return 'wave_field';
   return 'neural_cube';
+}
+
+function resolveCoolBgHex(scene, ep, metaphor) {
+  const theme = String(scene.backdrop_theme || ep.backdrop_theme || '').toLowerCase();
+  if (['vs_showdown', 'distillation_flow', 'evidence_split'].includes(metaphor)) return '#191522';
+  if (['benchmark_bars', 'looped_neural', 'timeline_track', 'gap_collapse'].includes(metaphor) || theme === 'ai') return '#131926';
+  if (metaphor === 'money_web' || theme === 'finance') return '#141D1B';
+  if (metaphor === 'rocket_launch' || theme === 'space') return '#111623';
+  if (metaphor.startsWith('aircraft_') || metaphor.includes('airfoil') || metaphor.includes('stall') || metaphor.includes('flight') || metaphor.includes('cruise') || metaphor.includes('four_') || metaphor.includes('jet_')) return '#141B26';
+  return '#161923';
 }
 
 function parseArgs(argv) {
@@ -135,12 +165,14 @@ const styleExists = fs.existsSync(path.join('vendor', 'explainer-video', 'styles
 const resolvedStyle = styleExists ? requestedStyle : DEFAULT_STYLE;
 const isCinematic = resolvedStyle === DEFAULT_STYLE;
 const metaphor = inferMetaphor(scene, ep);
+const bgHex = resolveCoolBgHex(scene, ep, metaphor);
 
 const payload = {
   id: scene.id,
   type: scene.type,
   topic: ep.topic || '',
   title: ep.title || '',
+  backdrop_theme: scene.backdrop_theme || ep.backdrop_theme || 'auto',
   style_id: resolvedStyle,
   visual_metaphor: metaphor,
   chapter: scene.chapter || '',
@@ -154,7 +186,7 @@ const payload = {
   duration: Number(Math.max(1.5, duration).toFixed(3)),
   accentHex: ACCENT_HEX[ep.accent] || (typeof ep.accent === 'string' && ep.accent.startsWith('#') ? ep.accent : '#F59E0B'),
   secondaryHex: '#FB7185',
-  bg: '#181A20',
+  bg: bgHex,
   overlay: true,
   showHeadline: !isCinematic,
   showCaptions: true,

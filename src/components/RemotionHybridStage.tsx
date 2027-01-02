@@ -52,11 +52,12 @@ const ExplainerStageFrame: React.FC<{
   scene: EpisodeScene;
   episodeTopic: string;
   episodeTitle: string;
+  episodeBackdropTheme?: string;
   aspect: AspectRatio;
   accent: AccentTheme;
   localSec: number;
   showCaptions: boolean;
-}> = ({ scene, episodeTopic, episodeTitle, aspect, accent, localSec, showCaptions }) => {
+}> = ({ scene, episodeTopic, episodeTitle, episodeBackdropTheme, aspect, accent, localSec, showCaptions }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -64,6 +65,15 @@ const ExplainerStageFrame: React.FC<{
   const styleId = scene.style_id || 'cinematic-explainer-film';
   const isCinematic = styleId === 'cinematic-explainer-film';
   const durSec = Math.max(1.5, Number(scene.duration_sec) || 6);
+  const metaphor = scene.visual_metaphor || scene.data?.visual_metaphor || '';
+  const theme = (scene.backdrop_theme || episodeBackdropTheme || 'auto').toLowerCase();
+  const coolBg =
+    ['vs_showdown', 'distillation_flow', 'evidence_split'].includes(metaphor) ? '#191522' :
+    ['benchmark_bars', 'looped_neural', 'timeline_track', 'gap_collapse'].includes(metaphor) || theme === 'ai' ? '#131926' :
+    metaphor === 'money_web' || theme === 'finance' ? '#141D1B' :
+    metaphor === 'rocket_launch' || theme === 'space' ? '#111623' :
+    metaphor.startsWith('aircraft_') || metaphor.includes('airfoil') || metaphor.includes('stall') || metaphor.includes('flight') || metaphor.includes('cruise') || metaphor.includes('four_') || metaphor.includes('jet_') ? '#141B26' :
+    '#161923';
 
   const demoSrc = useMemo(() => {
     const id = encodeURIComponent(styleId);
@@ -72,8 +82,9 @@ const ExplainerStageFrame: React.FC<{
       type: scene.type,
       topic: episodeTopic,
       title: episodeTitle,
+      backdrop_theme: theme,
       style_id: styleId,
-      visual_metaphor: scene.visual_metaphor || scene.data?.visual_metaphor || '',
+      visual_metaphor: metaphor,
       chapter: scene.chapter || '',
       eyebrow: scene.data?.eyebrow || scene.chapter || '',
       headline: scene.data?.headline || scene.short_hook || '',
@@ -84,7 +95,7 @@ const ExplainerStageFrame: React.FC<{
       duration: durSec,
       accentHex: STAGE_ACCENT_HEX[accent] || '#F59E0B',
       secondaryHex: '#FB7185',
-      bg: '#181A20',
+      bg: coolBg,
       overlay: true,
       showHeadline: !isCinematic,
       showCaptions,
@@ -96,7 +107,7 @@ const ExplainerStageFrame: React.FC<{
         ? `&payload=${encodeURIComponent(scene.style_payload.encoded)}`
         : '';
     return `/explainer/styles/${id}/demo/index.html?aspect=${encodeURIComponent(aspect)}&capture=1&fit=1${encodedPayload}&scene=${encodeURIComponent(encodedScene)}`;
-  }, [styleId, scene, episodeTopic, episodeTitle, aspect, accent, durSec, isCinematic, showCaptions]);
+  }, [styleId, scene, episodeTopic, episodeTitle, theme, metaphor, coolBg, aspect, accent, durSec, isCinematic, showCaptions]);
 
   useEffect(() => {
     let settled = false;
@@ -137,7 +148,7 @@ const ExplainerStageFrame: React.FC<{
   }, [localSec, ready, durSec]);
 
   return (
-    <div className="relative w-full h-full bg-[#181A20] overflow-hidden">
+    <div className="relative w-full h-full overflow-hidden" style={{ backgroundColor: coolBg }}>
       <iframe
         ref={iframeRef}
         src={demoSrc}
@@ -146,7 +157,10 @@ const ExplainerStageFrame: React.FC<{
         sandbox="allow-scripts allow-same-origin"
       />
       {!ready && (
-        <div className="absolute inset-0 bg-[#181A20] flex flex-col items-center justify-center gap-2 text-center p-6 pointer-events-none">
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center p-6 pointer-events-none"
+          style={{ backgroundColor: coolBg }}
+        >
           <p className="text-sm font-medium text-stone-100">
             {failed ? 'Scene could not load' : `Loading ${styleId}`}
           </p>
@@ -165,18 +179,20 @@ const ExplainerSceneView: React.FC<{
   scene: EpisodeScene;
   episodeTopic: string;
   episodeTitle: string;
+  episodeBackdropTheme?: string;
   aspect: AspectRatio;
   accent: AccentTheme;
   showCaptions: boolean;
-}> = ({ scene, episodeTopic, episodeTitle, aspect, accent, showCaptions }) => {
+}> = ({ scene, episodeTopic, episodeTitle, episodeBackdropTheme, aspect, accent, showCaptions }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   return (
-    <AbsoluteFill style={{ backgroundColor: '#181A20' }}>
+    <AbsoluteFill style={{ backgroundColor: '#161923' }}>
       <ExplainerStageFrame
         scene={scene}
         episodeTopic={episodeTopic}
         episodeTitle={episodeTitle}
+        episodeBackdropTheme={episodeBackdropTheme}
         aspect={aspect}
         accent={accent}
         localSec={frame / fps}
@@ -209,6 +225,7 @@ const UpgradedStageComposition: React.FC<StageCompProps> = ({
               scene={scene}
               episodeTopic={episode.topic || ''}
               episodeTitle={episode.title || ''}
+              episodeBackdropTheme={episode.backdrop_theme || 'auto'}
               aspect={aspect}
               accent={accent}
               showCaptions={showCaptions}

@@ -63,8 +63,19 @@
     "orbital_ecosystem",
   ]);
 
+  const NEW_EXPLAINER_METAPHORS = new Set([
+    "vs_showdown",
+    "benchmark_bars",
+    "timeline_track",
+    "looped_neural",
+    "distillation_flow",
+    "money_web",
+    "evidence_split",
+  ]);
+
   const ALL_METAPHORS = new Set([
     ...LEGACY_AI_METAPHORS,
+    ...NEW_EXPLAINER_METAPHORS,
     "aircraft_hover",
     "four_forces",
     "jet_thrust",
@@ -78,7 +89,7 @@
   ]);
 
   const AVIATION_RE = /\b(aeroplanes?|airplanes?|aircraft|airfoils?|aerodynamics?|aviation|wingspan|jet\s+engines?|stalls?|four\s+forces|4\s+forces|thrust\s+(?:and|vs|beats)\s+drag|lift\s+and\s+drag|stays?\s+(?:in\s+the\s+sky|up)|wings?\s+(?:do|make|lift)|planes?\s+(?:fly|cruise|fall))\b/i;
-  const ROCKET_RE = /\b(starship|spacex|rocket|booster|raptor|liftoff|re-?entry|propellant)\b/i;
+  const ROCKET_RE = /\b(starship|rocket|booster|raptor|liftoff|re-?entry|propellant)\b/i;
 
   function inferMetaphor(s) {
     const explicit = String(s.visual_metaphor || s.data?.visual_metaphor || "").trim();
@@ -99,22 +110,45 @@
       return "aircraft_hover";
     }
 
-    if (ROCKET_RE.test(domainText) && (!explicit || LEGACY_AI_METAPHORS.has(explicit))) {
+    if (ROCKET_RE.test(domainText) && !/\b(grok|claude|anthropic|distill|tainted)\b/.test(domainText) && (!explicit || LEGACY_AI_METAPHORS.has(explicit))) {
       return "rocket_launch";
     }
 
     if (explicit && ALL_METAPHORS.has(explicit)) return explicit;
 
-    const key = `${s.id || ""} ${s.type || ""} ${s.headline || ""} ${s.visual_cue || ""}`.toLowerCase();
+    // Smart data-driven routing so charts, timelines, and head-to-heads always render rich 3D diagrams
+    if (Array.isArray(s.data?.rows) && s.data.rows.length >= 2) return "benchmark_bars";
+    if (Array.isArray(s.data?.steps) && s.data.steps.length >= 2) return "timeline_track";
+    if (s.data?.left && s.data?.right) return "vs_showdown";
+
+    const key = `${s.id || ""} ${s.type || ""} ${s.headline || ""} ${s.visual_cue || ""} ${s.narration || ""}`.toLowerCase();
+    if (/distill|tos|terms|bypass|grok\s*bot|scrape|pipeline/.test(key)) return "distillation_flow";
+    if (/loop(?:ed)?\s*transformer|trillion\s*param|iterative|layers?\s*reused/.test(key)) return "looped_neural";
+    if (/billion|contract|cloud|rent|compute\s*deal|revenue|paradox|interdepend/.test(key)) return "money_web";
+    if (/proven|reported|honest\s*take|counterargument|evidence|claim/.test(key)) return "evidence_split";
     if (/wipeout|crash|500b|drop|domino|lost/.test(key)) return "domino_crash";
-    if (/api|file|vs|battle|closed|open/.test(key)) return "vault_vs_file";
-    if (/gap|collapse|chart|race|1\.7|percent|8%/.test(key)) return "gap_collapse";
-    if (/catch|weight|source|layer|audit|hidden/.test(key)) return "exploded_layers";
-    if (/infra|linux|network|chip|node|hardware/.test(key)) return "infra_network";
-    if (/ecosystem|globe|world|closing|verdict|orbit/.test(key)) return "orbital_ecosystem";
+    if (/api|file|vs|battle|rivalry|showdown/.test(key)) return "vs_showdown";
+    if (/benchmark|index|score|chart|race|percent/.test(key)) return "benchmark_bars";
+    if (/timeline|chronology|days\s*later|days\s*before|december|january/.test(key)) return "timeline_track";
+    if (/catch|weight|source|layer|audit|hidden|tainted/.test(key)) return "exploded_layers";
+    if (/infra|linux|network|chip|node|hardware|gpu/.test(key)) return "infra_network";
+    if (/ecosystem|globe|world|closing|verdict|orbit|comments/.test(key)) return "orbital_ecosystem";
     if (/scale|balance|compare|versus|tradeoff/.test(key)) return "balance_scale";
     if (/wave|frequency|signal|sound|resonance|energy/.test(key)) return "wave_field";
     return "neural_cube";
+  }
+
+  function resolveCoolStudioBg(sp, metaphor) {
+    const raw = typeof sp.bg === "string" && /^#[0-9a-f]{6}$/i.test(sp.bg) ? sp.bg.toUpperCase() : "";
+    const isGeneric = !raw || raw === "#09090B" || raw === "#0B0B0C" || raw === "#0C0B0A" || raw === "#181A20";
+    if (!isGeneric) return raw;
+    const theme = String(sp.backdrop_theme || "").toLowerCase();
+    if (["vs_showdown", "distillation_flow", "evidence_split"].includes(metaphor)) return "#191522";
+    if (["benchmark_bars", "looped_neural", "timeline_track", "gap_collapse"].includes(metaphor) || theme === "ai") return "#131926";
+    if (metaphor === "money_web" || theme === "finance") return "#141D1B";
+    if (metaphor === "rocket_launch" || theme === "space") return "#111623";
+    if (metaphor.startsWith("aircraft_") || metaphor.includes("wing") || metaphor.includes("airfoil") || metaphor.includes("stall") || metaphor.includes("flight") || metaphor.includes("cruise") || metaphor.includes("four_") || metaphor.includes("jet_")) return "#141B26";
+    return "#161923";
   }
 
   const sp = readScene();
@@ -123,11 +157,7 @@
   const secondaryHex = sp.secondaryHex || "#FB7185";
   const liftHex = "#34D399";
   const metaphor = inferMetaphor(sp);
-
-  // Solid opaque studio backdrop (fixes missing/transparent/muddy void backgrounds)
-  const rawBg = typeof sp.bg === "string" && /^#[0-9a-f]{6}$/i.test(sp.bg) ? sp.bg : "";
-  const isLegacyDark = !rawBg || rawBg.toUpperCase() === "#09090B" || rawBg.toUpperCase() === "#0B0B0C" || rawBg.toUpperCase() === "#0C0B0A";
-  const solidBg = isLegacyDark ? "#181A20" : rawBg;
+  const solidBg = resolveCoolStudioBg(sp, metaphor);
 
   const st = new ExplainerStage({
     id: "cinematic-explainer-film",
@@ -143,7 +173,7 @@
 
   const anchorT = clamp(st.getAnchorTime(sp.anchor_word, dur * 0.54), 0.65, dur - 0.75);
 
-  // Three.js PBR Stage with preserveDrawingBuffer=true for 100% deterministic headless capture & solid background
+  // Three.js PBR Stage with preserveDrawingBuffer=true for 100% deterministic headless capture & solid studio atmosphere
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: false,
@@ -158,7 +188,7 @@
   renderer.domElement.style.height = "100%";
   renderer.domElement.style.display = "block";
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.2;
+  renderer.toneMappingExposure = 1.24;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   st.glContainer.appendChild(renderer.domElement);
@@ -177,8 +207,8 @@
     camera.updateProjectionMatrix();
   });
 
-  // Studio three-point lighting + subtle accent rim
-  const hemi = new THREE.HemisphereLight(0xfff7eb, 0x242834, 0.95);
+  // Studio three-point lighting + architectural rim wash
+  const hemi = new THREE.HemisphereLight(0xfff7eb, 0x1e2433, 1.0);
   scene.add(hemi);
   const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
   keyLight.position.set(7, 12, 9);
@@ -189,26 +219,77 @@
   keyLight.shadow.camera.top = 10;
   keyLight.shadow.camera.bottom = -10;
   scene.add(keyLight);
-  const rimLight = new THREE.DirectionalLight(new THREE.Color(accentHex), 1.45);
-  rimLight.position.set(-8, 5, -7);
+  const rimLight = new THREE.DirectionalLight(new THREE.Color(accentHex), 1.65);
+  rimLight.position.set(-8, 6, -7);
   scene.add(rimLight);
-  const warmFill = new THREE.PointLight(new THREE.Color(secondaryHex), 0.95, 28);
-  warmFill.position.set(0, -1.2, 6);
+  const warmFill = new THREE.PointLight(new THREE.Color(secondaryHex), 1.05, 30);
+  warmFill.position.set(0, -1.0, 6);
   scene.add(warmFill);
 
-  // Invisible shadow-catcher ground so the background remains a clean solid color with crisp contact shadows
+  const accentColor = new THREE.Color(accentHex);
+  const roseColor = new THREE.Color(secondaryHex);
+  const emeraldColor = new THREE.Color(liftHex);
+  const ivoryColor = new THREE.Color(0xf5f2ea);
+  const silverColor = new THREE.Color(0xcfd6e0);
+  const darkSlateColor = new THREE.Color(0x282d38);
+
+  // Cool Architectural Studio Floor + Calibration Rings + Far Backdrop Light Bars
+  const studioColor = new THREE.Color(solidBg);
   const shadowFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(42, 42),
-    new THREE.ShadowMaterial({ opacity: 0.34 })
+    new THREE.PlaneGeometry(46, 46),
+    new THREE.ShadowMaterial({ opacity: 0.36 })
   );
   shadowFloor.rotation.x = -Math.PI / 2;
   shadowFloor.position.y = -2.25;
   shadowFloor.receiveShadow = true;
   scene.add(shadowFloor);
 
-  // Subtle ambient dust specks for parallax motion depth (never obscures solid backdrop)
+  const plinthDisk = new THREE.Mesh(
+    new THREE.CylinderGeometry(8.6, 8.8, 0.06, 64),
+    new THREE.MeshStandardMaterial({
+      color: studioColor.clone().multiplyScalar(1.16),
+      roughness: 0.72,
+      metalness: 0.28,
+    })
+  );
+  plinthDisk.position.y = -2.28;
+  plinthDisk.receiveShadow = true;
+  scene.add(plinthDisk);
+
+  const stageRingInner = new THREE.Mesh(
+    new THREE.TorusGeometry(6.8, 0.025, 10, 96),
+    new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.34 })
+  );
+  stageRingInner.rotation.x = Math.PI / 2;
+  stageRingInner.position.y = -2.22;
+  scene.add(stageRingInner);
+
+  const stageRingOuter = new THREE.Mesh(
+    new THREE.TorusGeometry(8.9, 0.018, 10, 120),
+    new THREE.MeshBasicMaterial({ color: silverColor, transparent: true, opacity: 0.22 })
+  );
+  stageRingOuter.rotation.x = Math.PI / 2;
+  stageRingOuter.position.y = -2.22;
+  scene.add(stageRingOuter);
+
+  const bgLightColumns = [];
+  for (let i = 0; i < 6; i++) {
+    const colBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, 9.5, 0.06),
+      new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? accentColor : roseColor,
+        transparent: true,
+        opacity: 0.16,
+      })
+    );
+    colBar.position.set(-10 + i * 4.0, 2.2, -13.5);
+    scene.add(colBar);
+    bgLightColumns.push(colBar);
+  }
+
+  // Subtle ambient dust specks for parallax motion depth (never obscures solid studio backdrop)
   const rng = createRng(1337 + metaphor.length * 91);
-  const pN = 140;
+  const pN = 150;
   const pArr = new Float32Array(pN * 3);
   for (let i = 0; i < pN; i++) {
     pArr[i * 3] = (rng() - 0.5) * 24;
@@ -219,16 +300,9 @@
   pGeo.setAttribute("position", new THREE.BufferAttribute(pArr, 3));
   const dust = new THREE.Points(
     pGeo,
-    new THREE.PointsMaterial({ color: new THREE.Color(accentHex), size: 0.065, transparent: true, opacity: 0.45 })
+    new THREE.PointsMaterial({ color: new THREE.Color(accentHex), size: 0.065, transparent: true, opacity: 0.42 })
   );
   scene.add(dust);
-
-  const accentColor = new THREE.Color(accentHex);
-  const roseColor = new THREE.Color(secondaryHex);
-  const emeraldColor = new THREE.Color(liftHex);
-  const ivoryColor = new THREE.Color(0xf5f2ea);
-  const silverColor = new THREE.Color(0xcfd6e0);
-  const darkSlateColor = new THREE.Color(0x282d38);
 
   // Shared projected 2D callout labels updated by 3D scenes & drawn on st.ctx
   let projectedTags = [];
@@ -1406,6 +1480,492 @@
         n.position.y = -2.18 + (n.userData.h * n.scale.y) / 2;
       }
     };
+  } else if (metaphor === "vs_showdown") {
+    const leftData = sp.data?.left || { name: "CONTENDER A", value: 34, max_value: 100, unit: "", winner: false };
+    const rightData = sp.data?.right || { name: "CONTENDER B", value: 60, max_value: 100, unit: "", winner: true };
+    const leftCol = leftData.winner ? accentColor : roseColor;
+    const rightCol = rightData.winner ? accentColor : silverColor;
+
+    const leftRatio = clamp(Number(leftData.value || 1) / Math.max(1, Number(leftData.max_value || 100)), 0.2, 1);
+    const rightRatio = clamp(Number(rightData.value || 1) / Math.max(1, Number(rightData.max_value || 100)), 0.2, 1);
+
+    const leftTower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 1.0, 2.05),
+      new THREE.MeshStandardMaterial({ color: leftCol, emissive: leftCol, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.6 })
+    );
+    leftTower.castShadow = true;
+    world.add(leftTower);
+    const leftRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.55, 0.055, 12, 64),
+      new THREE.MeshBasicMaterial({ color: leftCol, transparent: true, opacity: 0.75 })
+    );
+    leftRing.rotation.x = Math.PI / 2;
+    leftRing.position.set(-3.1, -2.1, 0);
+    world.add(leftRing);
+
+    const rightTower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 1.0, 2.05),
+      new THREE.MeshStandardMaterial({ color: rightCol, emissive: rightCol, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.65 })
+    );
+    rightTower.castShadow = true;
+    world.add(rightTower);
+    const rightRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.55, 0.055, 12, 64),
+      new THREE.MeshBasicMaterial({ color: rightCol, transparent: true, opacity: 0.85 })
+    );
+    rightRing.rotation.x = Math.PI / 2;
+    rightRing.position.set(3.1, -2.1, 0);
+    world.add(rightRing);
+
+    // Crackling arc bridge & colliding sparks between sides
+    const bridgePts = [];
+    for (let i = 0; i <= 16; i++) {
+      const u = i / 16;
+      bridgePts.push(new THREE.Vector3(lerp(-2.2, 2.2, u), 0.75 + Math.sin(u * Math.PI) * 0.65, 0));
+    }
+    const bridgeCurve = new THREE.CatmullRomCurve3(bridgePts);
+    const bridgeTube = new THREE.Mesh(
+      new THREE.TubeGeometry(bridgeCurve, 32, 0.045, 8, false),
+      new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.75 })
+    );
+    world.add(bridgeTube);
+
+    const duelSparks = [];
+    for (let i = 0; i < 8; i++) {
+      const spk = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.14, 0),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? accentColor : roseColor })
+      );
+      world.add(spk);
+      duelSparks.push({ spk, dir: i % 2 === 0 ? 1 : -1, off: i * 0.14 });
+    }
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const surge = Easing.easeOutBack(clamp((t - anchorT) / 0.65, 0, 1));
+      const grow = Easing.easeOutCubic(clamp((t - 0.35) / 1.4, 0, 1));
+      camera.position.set(lerp(-2.4, 2.2, p), lerp(2.2, 1.65, p), lerp(12.2, 10.6, p) * camDist);
+      camera.lookAt(0, 0.5, 0);
+
+      const hL = lerp(0.5, 1.6 + leftRatio * 3.0, grow);
+      const hR = lerp(0.5, 1.6 + rightRatio * 3.0 + (rightData.winner ? surge * 0.45 : 0), grow);
+      leftTower.scale.set(1, hL, 1);
+      leftTower.position.set(-3.1, -2.18 + hL * 0.5, 0);
+      leftTower.rotation.y = t * 0.3;
+
+      rightTower.scale.set(1, hR, 1);
+      rightTower.position.set(3.1, -2.18 + hR * 0.5, 0);
+      rightTower.rotation.y = -t * 0.3;
+
+      leftRing.scale.setScalar(1 + Math.sin(t * 3.5) * 0.08);
+      rightRing.scale.setScalar(1 + surge * 0.45 + Math.cos(t * 3.5) * 0.08);
+
+      duelSparks.forEach((d) => {
+        const u = (t * 1.4 + d.off) % 1.0;
+        const pos = bridgeCurve.getPointAt(d.dir > 0 ? u : 1 - u);
+        d.spk.position.copy(pos);
+        d.spk.rotation.y = t * 5;
+      });
+
+      const leftValLabel = leftData.value ? `${leftData.name} (${leftData.value}${leftData.unit || ""})` : String(leftData.name || "A");
+      const rightValLabel = rightData.value ? `${rightData.name} (${rightData.value}${rightData.unit || ""})` : String(rightData.name || "B");
+      projectedTags = [
+        { label: leftValLabel.toUpperCase(), color: leftData.winner ? accentHex : secondaryHex, worldPos: new THREE.Vector3(-3.1, -2.18 + hL + 0.65, 0), alpha: grow },
+        { label: rightValLabel.toUpperCase(), color: rightData.winner ? accentHex : "#E2E8F0", worldPos: new THREE.Vector3(3.1, -2.18 + hR + 0.65, 0), alpha: grow },
+      ];
+    };
+  } else if (metaphor === "benchmark_bars") {
+    const rows = Array.isArray(sp.data?.rows) && sp.data.rows.length > 0
+      ? sp.data.rows.slice(0, 5)
+      : [
+          { label: "BASELINE", value: 34, max_value: 100, unit: "", highlight: false },
+          { label: "NEXT GEN", value: 60, max_value: 100, unit: "", highlight: true },
+          { label: "LEADER", value: 78, max_value: 100, unit: "", highlight: false },
+        ];
+    const maxV = Math.max(...rows.map((r) => Math.max(Number(r.value) || 0, Number(r.max_value) || 0, 1)));
+    const spacing = rows.length >= 4 ? 2.45 : 3.1;
+    const baseAxis = new THREE.Mesh(
+      new THREE.BoxGeometry(rows.length * spacing + 1.4, 0.12, 1.8),
+      new THREE.MeshStandardMaterial({ color: darkSlateColor, roughness: 0.4, metalness: 0.7 })
+    );
+    baseAxis.position.set(0, -2.14, 0);
+    world.add(baseAxis);
+
+    const bars = rows.map((row, idx) => {
+      const targetH = clamp((Number(row.value) || 1) / maxV, 0.12, 1.0) * 4.5 + 0.45;
+      const isHero = Boolean(row.highlight);
+      const col = isHero ? accentColor : idx % 2 === 0 ? silverColor : roseColor;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.35, 1.0, 1.35),
+        new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col,
+          emissiveIntensity: isHero ? 0.65 : 0.22,
+          roughness: 0.24,
+          metalness: 0.52,
+        })
+      );
+      const x = (idx - (rows.length - 1) / 2) * spacing;
+      bar.position.set(x, -2.08, 0);
+      bar.castShadow = true;
+      world.add(bar);
+      const crown = new THREE.Mesh(
+        new THREE.TorusGeometry(0.95, 0.045, 10, 48),
+        new THREE.MeshBasicMaterial({ color: isHero ? emeraldColor : accentColor, transparent: true, opacity: 0 })
+      );
+      crown.rotation.x = Math.PI / 2;
+      crown.position.set(x, -2.08 + targetH + 0.2, 0);
+      world.add(crown);
+      return { bar, crown, x, targetH, isHero, row, idx };
+    });
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const heroBoost = Easing.easeOutBack(clamp((t - anchorT) / 0.55, 0, 1));
+      camera.position.set(lerp(-3.4, 3.0, p), lerp(2.6, 1.85, p), lerp(12.6, 10.6, p) * camDist);
+      camera.lookAt(0, 0.35, 0);
+
+      projectedTags = [];
+      bars.forEach((b) => {
+        const startT = 0.28 + b.idx * 0.45;
+        const grow = Easing.easeOutCubic(clamp((t - startT) / 0.95, 0, 1));
+        const h = Math.max(0.18, b.targetH * grow * (b.isHero ? 1 + heroBoost * 0.12 : 1));
+        b.bar.scale.set(1, h, 1);
+        b.bar.position.y = -2.08 + h * 0.5;
+        if (b.isHero) {
+          b.crown.position.y = -2.08 + h + 0.22;
+          b.crown.scale.setScalar(0.85 + heroBoost * 0.65);
+          b.crown.material.opacity = heroBoost * 0.9;
+        }
+        const unitStr = b.row.unit ? `${b.row.unit}` : "";
+        projectedTags.push({
+          label: `${String(b.row.label).toUpperCase()} · ${b.row.value}${unitStr}`,
+          color: b.isHero ? accentHex : "#F5F2EA",
+          worldPos: new THREE.Vector3(b.x, -2.08 + h + 0.62 + (b.idx % 2) * 0.28, 0),
+          alpha: grow,
+        });
+      });
+    };
+  } else if (metaphor === "timeline_track") {
+    const steps = Array.isArray(sp.data?.steps) && sp.data.steps.length > 0
+      ? sp.data.steps.slice(0, 4)
+      : [
+          { date: "DAY 1", title: "DISPUTE", active: false },
+          { date: "DAY 3", title: "RESTORED", active: false },
+          { date: "DEC 31", title: "BETA DROP", active: true },
+        ];
+    const spanW = 9.4;
+    const spine = new THREE.Mesh(
+      new THREE.BoxGeometry(spanW, 0.14, 0.26),
+      new THREE.MeshStandardMaterial({ color: darkSlateColor, roughness: 0.35, metalness: 0.75 })
+    );
+    spine.position.set(0, -1.35, 0);
+    world.add(spine);
+
+    const progressBeam = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.18, 0.3),
+      new THREE.MeshBasicMaterial({ color: accentColor })
+    );
+    progressBeam.position.set(-spanW * 0.5, -1.35, 0);
+    world.add(progressBeam);
+
+    const nodes = steps.map((stItem, idx) => {
+      const u = steps.length === 1 ? 0.5 : idx / (steps.length - 1);
+      const x = lerp(-spanW * 0.44, spanW * 0.44, u);
+      const isActive = Boolean(stItem.active);
+      const col = isActive ? accentColor : silverColor;
+      const stemH = isActive ? 2.85 : 1.7 + (idx % 2) * 0.6;
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.08, stemH, 16),
+        new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.35, roughness: 0.3 })
+      );
+      stem.position.set(x, -1.35 + stemH * 0.5, 0);
+      stem.castShadow = true;
+      world.add(stem);
+
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isActive ? 0.46 : 0.32, 0),
+        new THREE.MeshStandardMaterial({ color: isActive ? accentColor : ivoryColor, emissive: accentColor, emissiveIntensity: isActive ? 1.1 : 0.35 })
+      );
+      orb.position.set(x, -1.35 + stemH + 0.32, 0);
+      orb.castShadow = true;
+      world.add(orb);
+      return { stem, orb, x, stemH, isActive, stItem, idx, u };
+    });
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const sweep = Easing.easeOutCubic(clamp((t - 0.2) / Math.max(1.2, anchorT + 0.6), 0, 1));
+      camera.position.set(lerp(-3.8, 3.8, p), lerp(2.1, 1.55, p), lerp(12.2, 10.6, p) * camDist);
+      camera.lookAt(lerp(-1.2, 1.2, p), 0.3, 0);
+
+      progressBeam.scale.x = Math.max(0.05, spanW * sweep);
+      progressBeam.position.x = -spanW * 0.5 + (spanW * sweep) * 0.5;
+
+      projectedTags = [];
+      nodes.forEach((n) => {
+        const hit = Easing.easeOutBack(clamp((sweep - n.u * 0.78) / 0.22, 0, 1));
+        n.stem.scale.y = Math.max(0.05, hit);
+        n.stem.position.y = -1.35 + (n.stemH * n.stem.scale.y) * 0.5;
+        n.orb.scale.setScalar(Math.max(0.05, hit * (n.isActive ? 1.12 + Math.sin(t * 5) * 0.08 : 1)));
+        n.orb.position.y = -1.35 + n.stemH * n.stem.scale.y + 0.34;
+        n.orb.rotation.y = t * 1.4 + n.idx;
+        projectedTags.push({
+          label: `${String(n.stItem.date || "").toUpperCase()} · ${String(n.stItem.title || "").toUpperCase()}`,
+          color: n.isActive ? accentHex : "#FAFAF9",
+          worldPos: new THREE.Vector3(n.x, -1.35 + n.stemH + 1.05 + (n.idx % 2) * 0.42, 0),
+          alpha: hit,
+        });
+      });
+    };
+  } else if (metaphor === "looped_neural") {
+    // Looped transformer architecture: tokens cycle iteratively through shared resonant torus rings
+    const ringOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(2.15, 0.16, 20, 96),
+      new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.65 })
+    );
+    world.add(ringOuter);
+
+    const ringInner = new THREE.Mesh(
+      new THREE.TorusGeometry(1.42, 0.12, 18, 72),
+      new THREE.MeshStandardMaterial({ color: ivoryColor, emissive: accentColor, emissiveIntensity: 0.35, roughness: 0.25, metalness: 0.7 })
+    );
+    ringInner.rotation.y = Math.PI / 3;
+    world.add(ringInner);
+
+    const coreCrystal = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.75, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: accentColor, emissiveIntensity: 1.25, roughness: 0.15 })
+    );
+    world.add(coreCrystal);
+
+    // Ghosted wireframe outer box representing giant static weights saved
+    const staticGhost = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(4.9, 4.9, 4.9)),
+      new THREE.LineBasicMaterial({ color: roseColor, transparent: true, opacity: 0.24 })
+    );
+    world.add(staticGhost);
+
+    const loopTokens = [];
+    for (let i = 0; i < 12; i++) {
+      const tok = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 14, 14),
+        new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? accentColor : emeraldColor })
+      );
+      world.add(tok);
+      loopTokens.push({ tok, phase: (i / 12) * TAU, r: i % 2 === 0 ? 2.15 : 1.42, spd: i % 2 === 0 ? 2.8 : -3.4 });
+    }
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const surge = Easing.easeOutCubic(clamp((t - anchorT) / 0.7, 0, 1));
+      camera.position.set(Math.sin(p * 1.1 - 0.3) * 2.8, lerp(2.0, 1.3, p), lerp(12.2, 10.2, p) * camDist);
+      camera.lookAt(0, 0.25, 0);
+
+      ringOuter.rotation.z = t * 0.9;
+      ringOuter.rotation.x = Math.sin(t * 0.7) * 0.35;
+      ringInner.rotation.z = -t * 1.35;
+      ringInner.rotation.y = Math.PI / 3 + t * 0.65;
+      coreCrystal.rotation.y = t * 1.6;
+      coreCrystal.scale.setScalar(1 + surge * 0.35 + Math.sin(t * 4.5) * 0.06);
+      staticGhost.scale.setScalar(lerp(1.0, 0.68, surge));
+
+      loopTokens.forEach((lt, idx) => {
+        const ang = t * lt.spd + lt.phase;
+        const planeTilt = idx % 2 === 0 ? 0 : 0.65;
+        lt.tok.position.set(
+          Math.cos(ang) * lt.r,
+          Math.sin(ang) * lt.r * Math.cos(planeTilt),
+          Math.sin(ang) * lt.r * Math.sin(planeTilt)
+        );
+      });
+
+      projectedTags = [
+        { label: "SHARED WEIGHTS · LOOPED DEPTH", color: accentHex, worldPos: new THREE.Vector3(0, 2.75, 0), alpha: clamp((t - 0.3) / 0.5, 0, 1) },
+        { label: surge > 0.4 ? "ITERATIVE REASONING PASSES" : "1.8T PARAMETERS", color: "#34D399", worldPos: new THREE.Vector3(0, -2.55, 0), alpha: clamp((t - 0.6) / 0.6, 0, 1) },
+      ];
+    };
+  } else if (metaphor === "distillation_flow") {
+    // Teacher -> Gate -> Bypass/Student pipeline diagram
+    const teacherBox = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 3.2, 2.1),
+      new THREE.MeshStandardMaterial({ color: ivoryColor, roughness: 0.28, metalness: 0.45 })
+    );
+    teacherBox.position.set(-4.2, 0.1, 0);
+    teacherBox.castShadow = true;
+    world.add(teacherBox);
+
+    const gateFrame = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.12, 14, 48),
+      new THREE.MeshStandardMaterial({ color: roseColor, emissive: roseColor, emissiveIntensity: 0.85 })
+    );
+    gateFrame.rotation.y = Math.PI / 2;
+    gateFrame.position.set(0, 0.2, 0);
+    world.add(gateFrame);
+
+    const studentBox = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.25, 2.8, 24),
+      new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.6 })
+    );
+    studentBox.position.set(4.2, -0.1, 0);
+    studentBox.castShadow = true;
+    world.add(studentBox);
+
+    const bypassCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-3.3, 0.8, 0),
+      new THREE.Vector3(-1.2, 2.45, 0.9),
+      new THREE.Vector3(1.2, 2.45, 0.9),
+      new THREE.Vector3(3.3, 0.7, 0),
+    ]);
+    const bypassTube = new THREE.Mesh(
+      new THREE.TubeGeometry(bypassCurve, 40, 0.045, 8, false),
+      new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.65 })
+    );
+    world.add(bypassTube);
+
+    const dataOrbs = [];
+    for (let i = 0; i < 10; i++) {
+      const isBypass = i % 2 === 0;
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 12, 12),
+        new THREE.MeshBasicMaterial({ color: isBypass ? accentColor : roseColor })
+      );
+      world.add(orb);
+      dataOrbs.push({ orb, isBypass, off: i * 0.1 });
+    }
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const flash = Easing.easeOutCubic(clamp((t - anchorT) / 0.5, 0, 1));
+      camera.position.set(lerp(-1.8, 1.8, p), lerp(2.2, 1.75, p), lerp(12.6, 11.2, p) * camDist);
+      camera.lookAt(0, 0.4, 0);
+
+      gateFrame.rotation.z = t * 0.8;
+      gateFrame.scale.setScalar(1 + flash * 0.18);
+      studentBox.rotation.y = t * 0.7;
+
+      dataOrbs.forEach((d, idx) => {
+        const u = (t * 0.75 + d.off) % 1.0;
+        if (d.isBypass) {
+          d.orb.position.copy(bypassCurve.getPointAt(u));
+        } else {
+          // Bounces at the red ToS gate at x = 0
+          const bx = u < 0.5 ? lerp(-3.1, -0.35, u * 2) : lerp(-0.35, -1.8, (u - 0.5) * 2);
+          const by = 0.2 + (u > 0.5 ? Math.sin((u - 0.5) * Math.PI) * (idx % 3 - 1) * 0.9 : 0);
+          d.orb.position.set(bx, by, 0.25);
+        }
+      });
+
+      projectedTags = [
+        { label: "SOURCE OUTPUTS", color: "#FAFAF9", worldPos: new THREE.Vector3(-4.2, 2.15, 0), alpha: 1 },
+        { label: "TOS POLICY BARRIER", color: secondaryHex, worldPos: new THREE.Vector3(0, -1.65, 0), alpha: 1 },
+        { label: "ALLEGED DISTILLATION", color: accentHex, worldPos: new THREE.Vector3(0.4, 2.95, 0.9), alpha: clamp((t - 0.4) / 0.5, 0, 1) },
+      ];
+    };
+  } else if (metaphor === "money_web") {
+    // Upper rivalry clash vs Lower multi-billion-dollar compute bridge
+    const towerL = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 4.4, 1.75),
+      new THREE.MeshStandardMaterial({ color: darkSlateColor, roughness: 0.3, metalness: 0.72 })
+    );
+    towerL.position.set(-4.0, 0.0, 0);
+    towerL.castShadow = true;
+    const towerR = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 4.4, 1.75),
+      new THREE.MeshStandardMaterial({ color: darkSlateColor, roughness: 0.3, metalness: 0.72 })
+    );
+    towerR.position.set(4.0, 0.0, 0);
+    towerR.castShadow = true;
+    world.add(towerL, towerR);
+
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 0.28, 1.2),
+      new THREE.MeshStandardMaterial({ color: emeraldColor, emissive: emeraldColor, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.6 })
+    );
+    bridge.position.set(0, -1.2, 0);
+    world.add(bridge);
+
+    const ingots = [];
+    for (let i = 0; i < 10; i++) {
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.24, 0.64),
+        new THREE.MeshStandardMaterial({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.8, roughness: 0.2, metalness: 0.75 })
+      );
+      world.add(bar);
+      ingots.push({ bar, dir: i % 2 === 0 ? 1 : -1, off: (i / 10) });
+    }
+
+    const clashArc = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.07, 12, 48, Math.PI),
+      new THREE.MeshBasicMaterial({ color: roseColor })
+    );
+    clashArc.position.set(0, 1.9, 0);
+    world.add(clashArc);
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const reveal = Easing.easeOutCubic(clamp((t - anchorT) / 0.6, 0, 1));
+      camera.position.set(lerp(-2.2, 2.2, p), lerp(2.1, 1.5, p), lerp(12.6, 11.0, p) * camDist);
+      camera.lookAt(0, 0.35, 0);
+
+      clashArc.scale.setScalar(0.85 + Math.sin(t * 7.0) * 0.12);
+      ingots.forEach((ing, idx) => {
+        const u = (t * 0.45 + ing.off) % 1.0;
+        const x = ing.dir > 0 ? lerp(-3.1, 3.1, u) : lerp(3.1, -3.1, u);
+        ing.bar.position.set(x, -0.82 + (idx % 2) * 0.14, (idx % 3 - 1) * 0.28);
+        ing.bar.rotation.y = Math.sin(t * 2 + idx) * 0.15;
+      });
+
+      projectedTags = [
+        { label: "PUBLIC RIVALRY", color: secondaryHex, worldPos: new THREE.Vector3(0, 3.25, 0), alpha: 1 },
+        { label: "MULTI-BILLION COMPUTE CONTRACT", color: "#34D399", worldPos: new THREE.Vector3(0, -1.65, 0.8), alpha: clamp(0.4 + reveal * 0.6, 0, 1) },
+      ];
+    };
+  } else if (metaphor === "evidence_split") {
+    // 3 structured audit slabs: PROVEN | REPORTED | DISPUTED (or Opinion vs Counterargument)
+    const pillars = [
+      { x: -3.4, h: 3.1, col: emeraldColor, label: sp.data?.left?.name || "PROVEN FACTS", hex: liftHex },
+      { x: 0.0, h: 2.6, col: accentColor, label: "REPORTED CLAIMS", hex: accentHex },
+      { x: 3.4, h: 2.3, col: roseColor, label: sp.data?.right?.name || "DISPUTED", hex: secondaryHex },
+    ].map((cfg, idx) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(1.85, 1.0, 1.25),
+        new THREE.MeshStandardMaterial({ color: cfg.col, emissive: cfg.col, emissiveIntensity: 0.45, roughness: 0.24, metalness: 0.52 })
+      );
+      m.position.set(cfg.x, -2.18, 0);
+      m.castShadow = true;
+      world.add(m);
+      const beacon = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.MeshBasicMaterial({ color: cfg.col })
+      );
+      beacon.position.set(cfg.x, -2.18 + cfg.h + 0.55, 0);
+      world.add(beacon);
+      return { ...cfg, m, beacon, idx };
+    });
+
+    updateWorld = (t) => {
+      const p = t / dur;
+      const focusBoost = Easing.easeOutBack(clamp((t - anchorT) / 0.55, 0, 1));
+      camera.position.set(lerp(-2.5, 2.5, p), lerp(2.0, 1.6, p), lerp(12.2, 10.6, p) * camDist);
+      camera.lookAt(0, 0.35, 0);
+
+      projectedTags = [];
+      pillars.forEach((pl) => {
+        const rise = Easing.easeOutCubic(clamp((t - (0.25 + pl.idx * 0.55)) / 0.85, 0, 1));
+        const h = Math.max(0.2, pl.h * rise * (pl.idx === 0 ? 1 + focusBoost * 0.12 : 1));
+        pl.m.scale.set(1, h, 1);
+        pl.m.position.y = -2.18 + h * 0.5;
+        pl.beacon.position.y = -2.18 + h + 0.65 + Math.sin(t * 2.8 + pl.idx) * 0.08;
+        pl.beacon.rotation.y = t * 1.4 + pl.idx;
+        projectedTags.push({
+          label: pl.label.toUpperCase(),
+          color: pl.hex,
+          worldPos: new THREE.Vector3(pl.x, -2.18 + h + 1.25, 0),
+          alpha: rise,
+        });
+      });
+    };
   } else {
     // orbital_ecosystem
     const globeGroup = new THREE.Group();
@@ -1464,6 +2024,13 @@
     projectedTags = [];
     updateWorld(t);
     dust.rotation.y = t * 0.04;
+    stageRingInner.rotation.z = t * 0.08;
+    stageRingOuter.rotation.z = -t * 0.05;
+    const anchorPulse = Math.exp(-Math.pow((t - anchorT) / 0.45, 2));
+    stageRingInner.material.opacity = 0.28 + anchorPulse * 0.45;
+    bgLightColumns.forEach((colBar, i) => {
+      colBar.material.opacity = 0.12 + anchorPulse * 0.18 + Math.sin(t * 1.8 + i) * 0.04;
+    });
     camera.updateMatrixWorld();
     renderer.render(scene, camera);
 
