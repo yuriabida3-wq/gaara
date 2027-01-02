@@ -150,6 +150,20 @@
           },
           "style_id": { "type": "string", "maxLength": 80 },
           "style_payload": { "type": "object" },
+          "visual_metaphor": {
+            "type": "string",
+            "enum": [
+              "neural_cube",
+              "domino_crash",
+              "vault_vs_file",
+              "gap_collapse",
+              "exploded_layers",
+              "infra_network",
+              "orbital_ecosystem"
+            ]
+          },
+          "visual_cue": { "type": "string", "maxLength": 48 },
+          "anchor_word": { "type": "string", "maxLength": 40 },
           "sfx_events": {
             "type": "array",
             "items": {
@@ -236,6 +250,18 @@
               "stakes": { "type": "string" },
               "verdict": { "type": "string" },
               "caveat": { "type": "string" },
+              "visual_metaphor": {
+                "type": "string",
+                "enum": [
+                  "neural_cube",
+                  "domino_crash",
+                  "vault_vs_file",
+                  "gap_collapse",
+                  "exploded_layers",
+                  "infra_network",
+                  "orbital_ecosystem"
+                ]
+              },
               "left": {
                 "type": "object",
                 "required": ["name", "subtitle", "metric_label", "value", "max_value", "unit"],
